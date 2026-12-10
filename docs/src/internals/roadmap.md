@@ -185,11 +185,17 @@ is nothing to be compatible with on macOS 26.
 
 Status 2026-12-10 (host-side): C++ manifest generator + murky wrappers (virtual
 dispatch E6/VM-gated), service policy logic (capability/allowlist/path/buffer
-semantics) over backend traits with murky backends failing closed, SHA-256 and
-LZVN in pristine. Kernel-IO proof (positive VM test per capability) remains
-DUT-gated; murky backends return `UNSUPPORTED` until then.
+semantics) over backend traits, SHA-256 and LZVN in pristine. Murky backends:
+file read is **implemented and guest-proven** (vnode KPI; positive =
+`/dev/null` EOF + `bin/ls`/`SystemVersion.plist`/`bin/sh` exact-size
+`TooSmall`, negative = missing path `NOT_FOUND`, both via the example plugin
+in `on_user_ready`). Device/EFI/NVRAM murky backends still fail closed with
+`UNSUPPORTED` pending E6 vtable/trampoline VM proof. Note guest evidence:
+collection callbacks run before mountroot (`rootvnode` unset), so Phase B now
+waits for the root mount before delivering `on_user_ready`.
 
-- Each capability has a positive and negative VM test.
+- [ ] Each capability has a positive and negative VM test.
+      (`FILE_READ` done; `DEVICE_INFO`/`EFI_RUNTIME`/`NVRAM_*` pending E6.)
 - A plugin can read a device property, an EFI variable, an NVRAM variable, and a config
   file through the SDK.
 - (M3b) A user patch applies to a target image by UUID, survives sleep/wake, and rolls

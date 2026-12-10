@@ -5,11 +5,13 @@
 //!   enumeration. Essential failures return `Status` errors; the entry
 //!   glue maps them to `KERN_FAILURE`. No heap is needed before the
 //!   Phase A table exists (the host API table is a static stub).
-//! - **Phase B** is a one-shot `thread_call` guarded by
+//! - **Phase B** is a delayed `thread_call` guarded by
 //!   `PHASE_A_DONE` / `PHASE_B_STARTED` atomics — **no console hook in
 //!   v1** (Lilu's `_PE_initialize_console` routing is study material).
-//!   Phase B delivers the platform services (M3) and `on_user_ready`;
-//!   late-registered plugins (M2 registry) still receive it exactly once.
+//!   Guest evidence: collection callbacks run before mountroot
+//!   (`rootvnode` unset), so Phase B retries until the root filesystem
+//!   mounts before delivering `on_user_ready` (see [`phase_b`]).
+//!   Late-registered plugins (M2 registry) still receive it exactly once.
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
