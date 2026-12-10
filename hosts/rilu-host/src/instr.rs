@@ -174,6 +174,19 @@ fn banned_reason(m: Mnemonic) -> Option<&'static str> {
 /// entries; when empty, scanning starts at the section start.
 #[must_use]
 pub fn scan_section(name: &str, base: u64, bytes: &[u8], seeds: &[u64]) -> Vec<Violation> {
+    scan_section_ex(name, base, bytes, seeds, &[])
+}
+
+/// As [`scan_section`], with `(start, end)` virtual ranges exempt from
+/// the policy (the single murky COM1 serial helper; see `scan_macho`).
+#[must_use]
+pub fn scan_section_ex(
+    name: &str,
+    base: u64,
+    bytes: &[u8],
+    seeds: &[u64],
+    skip_ranges: &[(u64, u64)],
+) -> Vec<Violation> {
     let mut violations = Vec::new();
     if bytes.is_empty() {
         return violations;
@@ -217,7 +230,13 @@ pub fn scan_section(name: &str, base: u64, bytes: &[u8], seeds: &[u64]) -> Vec<V
         if instr.is_invalid() || instr.len() == 0 {
             continue;
         }
-        if let Some(reason) = banned_reason(instr.mnemonic()) {
+        if skip_ranges
+            .iter()
+            .any(|(lo, hi)| base + off >= *lo && base + off < *hi)
+        {
+            // Approved murky helper (COM1 serial marker): skip policy check
+            // but still follow control flow below.
+        } else if let Some(reason) = banned_reason(instr.mnemonic()) {
             violations.push(Violation {
                 section: name.to_string(),
                 addr: base + off,
@@ -262,6 +281,18 @@ pub fn scan_section(name: &str, base: u64, bytes: &[u8], seeds: &[u64]) -> Vec<V
 /// Scan every executable section of a parsed Mach-O, CFG-aware.
 #[must_use]
 pub fn scan_macho(m: &MachO) -> Vec<Violation> {
+    // The one approved privileged-instruction site: murky's COM1 serial
+    // marker (symbol name contains `serial_write`). Bounded window from
+    // the symbol start; everything else follows the full policy.
+    let skip_ranges: Vec<(u64, u64)> = m
+        .symbols()
+        .map(|syms| {
+            syms.iter()
+                .filter(|s| s.is_defined() && s.name.contains("serial_write"))
+                .map(|s| (s.n_value, s.n_value.saturating_add(0x400)))
+                .collect()
+        })
+        .unwrap_or_default();
     let seeds = m.function_seeds();
     let mut out = Vec::new();
     for (idx, section) in m.sections.iter().enumerate() {
@@ -281,11 +312,12 @@ pub fn scan_macho(m: &MachO) -> Vec<Violation> {
             continue;
         };
         let section_seeds: Vec<u64> = seeds.get(&sect_index).cloned().unwrap_or_default();
-        out.extend(scan_section(
+        out.extend(scan_section_ex(
             &section.name,
             section.addr,
             bytes,
             &section_seeds,
+            &skip_ranges,
         ));
     }
     out
