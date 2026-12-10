@@ -58,6 +58,8 @@ jobs:
         run: cargo +1.100.1 run -p xtask -- abi-check
       - name: Package (unsigned)
         run: cargo +1.100.1 run -p xtask -- package --unsigned
+      - name: Example plugin build + audit (Apple ld64, plugin allowlist)
+        run: cargo +1.100.1 run -p xtask -- plugin build
       - uses: actions/upload-artifact@v4
         with:
           name: Rilu-${{ github.sha }}

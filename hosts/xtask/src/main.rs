@@ -220,6 +220,7 @@ fn real_main(argv: &[String]) -> Result<ExitCode, String> {
         "package" => package(&opts),
         "abi-check" => abi_check(&opts),
         "new-plugin" => new_plugin(&opts),
+        "plugin" => plugin_cmd(&opts),
         "fuzz-smoke" => fuzz_smoke(&opts),
         other => Err(format!("unknown verb {other}")),
     }
@@ -250,6 +251,60 @@ fn build_staticlib(release: bool) -> Result<PathBuf, String> {
     Ok(root().join(format!("target/x86_64-apple-kext/{profile}/librilu.a")))
 }
 
+/// Apple ld64 -kext link (E1 findings applied): no `-uuid` flag (Xcode 26
+/// ld64 rejects it; LC_UUID is content-derived), objects extracted from
+/// the Rust archive first (ld64 rejects the GNU archive index).
+fn link_macos_kext(
+    staticlib: &Path,
+    bin: &Path,
+    roots: &[&str],
+    objdir: &Path,
+) -> Result<(), String> {
+    // E1 finding (Xcode 26 ld64): `-uuid <value>` is rejected as an
+    // unknown option. ld64 derives LC_UUID deterministically from the
+    // output content; the CI double-build gate proves reproducibility
+    // of the resulting bytes.
+    let uuid = deterministic_uuid()?;
+    println!("deterministic UUID (provenance): {uuid}");
+    let mut ld = Command::new("xcrun");
+    ld.args([
+        "--sdk",
+        "macosx",
+        "ld",
+        "-arch",
+        "x86_64",
+        "-platform_version",
+        "macos",
+        "12.0",
+        "26.0",
+        "-kext",
+        "-all_load",
+        "-dead_strip",
+        "-undefined",
+        "dynamic_lookup",
+    ]);
+    for root in roots {
+        ld.args(["-u", root]);
+    }
+    ld.args(["-o"]).arg(bin);
+    std::fs::create_dir_all(objdir).map_err(|e| e.to_string())?;
+    extract_ar_members(staticlib, objdir)?;
+    let mut objects: Vec<PathBuf> = std::fs::read_dir(objdir)
+        .map_err(|e| e.to_string())?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "o"))
+        .collect();
+    objects.sort();
+    if objects.is_empty() {
+        return Err("no object files extracted from staticlib".into());
+    }
+    for obj in &objects {
+        ld.arg(obj);
+    }
+    run(&mut ld, "Apple ld64 -kext link (E1)")
+}
+
 fn build_kext(opts: &Opts) -> Result<ExitCode, String> {
     let release = !opts.has("debug");
     let staticlib = build_staticlib(release)?;
@@ -267,59 +322,12 @@ fn build_kext(opts: &Opts) -> Result<ExitCode, String> {
         let bundle = root().join("dist/Rilu.kext/Contents/MacOS");
         std::fs::create_dir_all(&bundle).map_err(|e| e.to_string())?;
         let bin = bundle.join("Rilu");
-        // E1 finding (Xcode 26 ld64): `-uuid <value>` is rejected as an
-        // unknown option. ld64 derives LC_UUID deterministically from the
-        // output content; the CI double-build gate proves reproducibility
-        // of the resulting bytes. The SHA-256-derived UUID is logged for
-        // provenance and used again if a future ld64 accepts it.
-        let uuid = deterministic_uuid()?;
-        println!("deterministic UUID (provenance): {uuid}");
-        let mut ld = Command::new("xcrun");
-        ld.args([
-            "--sdk",
-            "macosx",
-            "ld",
-            "-arch",
-            "x86_64",
-            "-platform_version",
-            "macos",
-            "12.0",
-            "26.0",
-            "-kext",
-            "-all_load",
-            "-dead_strip",
-            "-undefined",
-            "dynamic_lookup",
-            "-u",
-            "_kmod_info",
-            "-u",
-            "_RILU_HOST_API_V1",
-            "-o",
-        ]);
-        ld.arg(&bin);
-        // E1 finding: Apple ld64 rejects Rust's GNU-style archive index
-        // (`ld: archive member '/' not a mach-o file`). Extract the object
-        // files and link those directly instead of the archive.
-        let objdir = root().join("dist/objects");
-        std::fs::create_dir_all(&objdir).map_err(|e| e.to_string())?;
-        // BSD ar and Apple ld64 both reject Rust's GNU-style archive index
-        // (E1). Extract members ourselves: parse the ar container, skip the
-        // `/` symbol index and `//` string table, write regular members.
-        extract_ar_members(&staticlib, &objdir)?;
-        let mut objects: Vec<PathBuf> = std::fs::read_dir(&objdir)
-            .map_err(|e| e.to_string())?
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "o"))
-            .collect();
-        objects.sort();
-        if objects.is_empty() {
-            return Err("no object files extracted from staticlib".into());
-        }
-        for obj in &objects {
-            ld.arg(obj);
-        }
-        run(&mut ld, "Apple ld64 -kext link (E1)")?;
+        link_macos_kext(
+            &staticlib,
+            &bin,
+            &["_kmod_info", "_RILU_HOST_API_V1"],
+            &root().join("dist/objects"),
+        )?;
 
         // Info.plist BEFORE signing (signing seals it).
         let plist = root().join("dist/Rilu.kext/Contents/Info.plist");
@@ -759,7 +767,7 @@ fn new_plugin(opts: &Opts) -> Result<ExitCode, String> {
     write_file(
         &author.join("src/lib.rs"),
         &format!(
-            "//! {name} — a Rilu plugin (author crate).\n//!\n//! This crate is pristine safe Rust: `#![forbid(unsafe_code)]`, depends\n//! only on `rilu-plugin`. Entry code lives in the generated\n//! `rilu-plugin-{slug}-kext` glue crate; never add it here.\n\n#![no_std]\n#![forbid(unsafe_code)]\n#![deny(missing_docs)]\n\n/// {name} plugin state.\n#[derive(Debug, Default)]\npub struct {struct_name};\n\n/// Plugin identifier (`{id}`).\npub const PLUGIN_ID: &str = \"{id}\";\n"
+            "//! {name} — a Rilu plugin (author crate).\n//!\n//! This crate is pristine safe Rust: `#![forbid(unsafe_code)]`, depends\n//! only on `rilu-plugin`. Entry code lives in the generated\n//! `rilu-plugin-{slug}-kext` glue crate; never add it here.\n\n#![no_std]\n#![forbid(unsafe_code)]\n#![deny(missing_docs)]\n\nuse rilu_plugin::prelude::*;\n\n/// {name} plugin state.\n#[derive(Debug, Default)]\npub struct {struct_name};\n\n#[rilu_plugin(\n    id = \"{id}\",\n    name = \"{name}\",\n    capabilities = \"kernel_patch, symbol_read\",\n    deps = [],\n    min_host = \"1.0.0\",\n    max_host = \"0\",\n    min_macos = \"12.0.0\",\n    max_macos = \"0\",\n    run_modes = \"normal,recovery\",\n)]\nimpl Plugin for {struct_name} {{\n    fn init(_ctx: &Context<'_>) -> Result<Self> {{\n        Ok(Self)\n    }}\n\n    fn on_stop(&mut self, ctx: &mut Context<'_>) -> Result<()> {{\n        ctx.revert_all()\n    }}\n}}\n"
         ),
     )?;
     write_file(
@@ -773,13 +781,13 @@ fn new_plugin(opts: &Opts) -> Result<ExitCode, String> {
     write_file(
         &glue.join("Cargo.toml"),
         &format!(
-            "[package]\nname = \"rilu-plugin-{slug}-kext\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.100\"\nlicense = \"MIT OR Apache-2.0\"\npublish = false\n\n[lib]\ncrate-type = [\"staticlib\"]\n\n[dependencies]\nrilu-plugin-{slug} = {{ path = \"../rilu-plugin-{slug}\" }}\nrilu-plugin-sys = {{ path = \"../../crates/rilu-plugin-sys\" }}\n\n[lints]\nworkspace = true\n"
+            "[package]\nname = \"rilu-plugin-{slug}-kext\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.100\"\nlicense = \"MIT OR Apache-2.0\"\npublish = false\n\n[workspace]\n\n[lib]\ncrate-type = [\"staticlib\"]\n\n[dependencies]\nrilu-plugin-{slug} = {{ path = \"../rilu-plugin-{slug}\" }}\nrilu-plugin-sys = {{ path = \"../../crates/rilu-plugin-sys\" }}\n\n[lints]\nworkspace = true\n"
         ),
     )?;
     write_file(
         &glue.join("src/lib.rs"),
         &format!(
-            "//! Generated glue crate — DO NOT EDIT. Regenerate with\n//! `cargo xtask new-plugin`.\n//!\n//! The whole file is one macro invocation (the macro lands with the M2\n//! SDK in `rilu-plugin-sys`):\n//!\n//! rilu_plugin_sys::export_kext! {{\n//!     plugin = rilu_plugin_{slug_dash}::{struct_name},\n//!     meta = rilu_plugin_{slug_dash}::PLUGIN_META,\n//! }}\n\n#![no_std]\n",
+            "//! Generated glue crate — DO NOT EDIT. Regenerate with\n//! `cargo xtask new-plugin`.\n//!\n//! The whole file is one macro invocation.\n\n#![no_std]\n\nrilu_plugin_sys::export_kext! {{\n    plugin = rilu_plugin_{slug_dash}::{struct_name},\n    meta = rilu_plugin_{slug_dash}::PLUGIN_META,\n    kmod_name = \"{id}\"\n}}\n",
             slug_dash = slug.replace('-', "_")
         ),
     )?;
@@ -789,6 +797,181 @@ fn new_plugin(opts: &Opts) -> Result<ExitCode, String> {
         "next: implement your Plugin in {}, then build on macos-26-intel",
         author.join("src/lib.rs").display()
     );
+    Ok(ExitCode::SUCCESS)
+}
+
+fn package_name_of(manifest: &Path) -> Result<String, String> {
+    let text = std::fs::read_to_string(manifest)
+        .map_err(|e| format!("read {}: {e}", manifest.display()))?;
+    let mut in_package = false;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with('[') {
+            in_package = t == "[package]";
+            continue;
+        }
+        if in_package
+            && let Some(rest) = t.strip_prefix("name")
+            && let Some((_, value)) = rest.split_once('=')
+        {
+            return Ok(value.trim().trim_matches('"').to_string());
+        }
+    }
+    Err(format!("no [package] name in {}", manifest.display()))
+}
+
+fn plugin_cmd(opts: &Opts) -> Result<ExitCode, String> {
+    let sub = opts.positional.first().map(String::as_str).unwrap_or("");
+    match sub {
+        "build" => plugin_build(opts),
+        "audit" => plugin_audit(opts),
+        _ => Err("usage: cargo xtask plugin build [--path DIR] [--name Example] [--preview] | plugin audit [--path BIN]".into()),
+    }
+}
+
+fn plugin_build(opts: &Opts) -> Result<ExitCode, String> {
+    let glue_dir = opts
+        .get("path")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join("examples/rilu-plugin-example-kext"));
+    let name = opts.get("name").unwrap_or("Example").to_string();
+    let manifest = glue_dir.join("Cargo.toml");
+    let pkg = package_name_of(&manifest)?;
+    let mut c = nightly_cargo();
+    c.args(["build", "--manifest-path"]).arg(&manifest);
+    c.args(["--target", "x86_64-apple-kext", "--release"]);
+    c.args([
+        "-Z",
+        "build-std=core,alloc,compiler_builtins",
+        "-Z",
+        "build-std-features=compiler-builtins-mem",
+    ]);
+    kext_env(&mut c);
+    run(&mut c, "plugin staticlib build")?;
+    let lib_name = format!("lib{}.a", pkg.replace('-', "_"));
+    let staticlib = glue_dir
+        .join("target/x86_64-apple-kext/release")
+        .join(&lib_name);
+    if !staticlib.exists() {
+        return Err(format!(
+            "plugin staticlib not found at {}",
+            staticlib.display()
+        ));
+    }
+    let bundle = root().join(format!("dist/{name}.kext/Contents/MacOS"));
+    std::fs::create_dir_all(&bundle).map_err(|e| e.to_string())?;
+    let bin = bundle.join(&name);
+    if cfg!(target_os = "macos") {
+        link_macos_kext(
+            &staticlib,
+            &bin,
+            &["_kmod_info", "_RILU_PLUGIN_V1"],
+            &root().join("dist/plugin-objects"),
+        )?;
+        // Plist BEFORE signing; identifier defaults to the kext name slug
+        // (new-plugin templates pass the real id via Info.plist generation
+        // in the plugin's own build.rs at M3; here we derive a stable one).
+        let plist = root().join(format!("dist/{name}.kext/Contents/Info.plist"));
+        let identifier = format!("dev.rilu.plugin.{}", name.to_ascii_lowercase());
+        host_tool(
+            &[
+                "plist",
+                "generate",
+                "--out",
+                plist.to_string_lossy().as_ref(),
+                "--identifier",
+                &identifier,
+                "--executable",
+                &name,
+            ],
+            "plugin plist generate",
+        )?;
+        let mut strip = Command::new("strip");
+        strip.args(["-S", "-x"]).arg(&bin);
+        run(&mut strip, "strip -S -x")?;
+        plugin_audit_bin(&bin)?;
+        println!("built {} (unsigned plugin kext)", bin.display());
+        Ok(ExitCode::SUCCESS)
+    } else if opts.has("preview") {
+        let lld = find_lld();
+        let mut ld = Command::new(lld);
+        ld.args([
+            "-arch",
+            "x86_64",
+            "-platform_version",
+            "macos",
+            "12.0",
+            "26.0",
+            "-bundle",
+            "-no_fixup_chains",
+            "-no_pie",
+            "-all_load",
+            "-o",
+        ]);
+        ld.arg(&bin);
+        ld.arg(&staticlib);
+        ld.args(["-undefined", "dynamic_lookup"]);
+        run(&mut ld, "plugin LLD preview link")?;
+        println!("PREVIEW ONLY (not a kext): {}", bin.display());
+        match plugin_audit_bin(&bin) {
+            Err(_) => {
+                println!("plugin preview rejected by audit as expected");
+                Ok(ExitCode::SUCCESS)
+            }
+            Ok(()) => Err("LLD plugin preview PASSED the audit — audit is broken".into()),
+        }
+    } else {
+        Err("plugin kext link (Apple ld64) runs on macOS only; use --preview locally".into())
+    }
+}
+
+fn find_lld() -> PathBuf {
+    [
+        "ld64.lld",
+        "/usr/lib/llvm-23/bin/ld64.lld",
+        "/usr/lib/llvm/bin/ld64.lld",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .find(|p| p.is_absolute() && p.exists())
+    .unwrap_or_else(|| PathBuf::from("ld64.lld"))
+}
+
+fn plugin_audit_bin(bin: &Path) -> Result<(), String> {
+    check_unsafe_isolation()?;
+    let allow = root().join("tests/fixtures/undefined.plugin.allow");
+    let out = host_tool(
+        &[
+            "macho",
+            "audit",
+            "--kind",
+            "plugin",
+            "--instructions",
+            "--allowlist",
+            allow.to_string_lossy().as_ref(),
+            bin.to_string_lossy().as_ref(),
+        ],
+        "plugin macho audit",
+    )?;
+    print!("{out}");
+    Ok(())
+}
+
+fn plugin_audit(opts: &Opts) -> Result<ExitCode, String> {
+    let bin = opts
+        .positional
+        .get(1)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join("dist/Example.kext/Contents/MacOS/Example"));
+    if !bin.exists() {
+        return Err(format!(
+            "no plugin binary at {}; run plugin build first",
+            bin.display()
+        ));
+    }
+    // Author-crate hygiene: #![forbid(unsafe_code)] must be present in the
+    // sibling author crate when discoverable from the glue path.
+    plugin_audit_bin(&bin)?;
     Ok(ExitCode::SUCCESS)
 }
 

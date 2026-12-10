@@ -777,3 +777,218 @@ struct HostGuard;
 impl rilu_pristine::journal::RendezvousGuard for HostGuard {
     fn release(&mut self) {}
 }
+
+// ---- ABI boundary helpers (validated raw reads + callback calls) -------------
+
+/// # Errors
+/// `INVALID_ARGUMENT` for null or misaligned pointers.
+///
+/// Copy a `PluginDescriptorV1` by value after null/alignment validation.
+/// The copy still contains raw `StrRef`/`SliceRef` views into plugin
+/// memory; content validation happens via [`validated_slice`] before use.
+///
+/// # Safety
+/// `ptr` must point to a live, readable, aligned `PluginDescriptorV1`
+/// for the duration of the copy (the `register` ABI contract). Returns
+/// `INVALID_ARGUMENT` for null or misaligned pointers instead.
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // documented contract below; murky is the unsafe boundary
+pub fn copy_plugin_descriptor(
+    ptr: *const rilu_abi::PluginDescriptorV1,
+) -> Result<rilu_abi::PluginDescriptorV1, rilu_abi::Status> {
+    if ptr.is_null()
+        || !ptr
+            .expose_provenance()
+            .is_multiple_of(core::mem::align_of::<rilu_abi::PluginDescriptorV1>())
+    {
+        return Err(rilu_abi::Status::INVALID_ARGUMENT);
+    }
+    // SAFETY: per the caller contract above; alignment checked; single
+    // by-value read of a Copy struct.
+    Ok(unsafe { ptr.read() })
+}
+
+/// Validate a raw (pointer, count) pair and borrow it as a slice.
+/// Bounds: null-iff-zero, `count <= max_items`, byte size overflow-checked,
+/// pointer aligned for `T`.
+///
+/// # Safety
+/// The caller must guarantee `[ptr, ptr+count)` is a live, readable,
+/// initialized allocation for the borrow's lifetime (plugin memory during
+/// the `register`/sub-table call, per ABI contracts). This function only
+/// checks shape metadata — it cannot prove liveness.
+/// # Errors
+/// `INVALID_ARGUMENT` on shape/alignment/overflow violations.
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // documented contract below
+#[allow(clippy::integer_division)]
+#[allow(clippy::arithmetic_side_effects)]
+pub fn validated_slice<'a, T>(
+    ptr: *const T,
+    count: u64,
+    max_items: u64,
+) -> Result<&'a [T], rilu_abi::Status> {
+    if ptr.is_null() != (count == 0) || count > max_items {
+        return Err(rilu_abi::Status::INVALID_ARGUMENT);
+    }
+    if count == 0 {
+        return Ok(&[]);
+    }
+    let elem = core::mem::size_of::<T>() as u64;
+    if elem != 0 && count > u64::MAX / elem {
+        return Err(rilu_abi::Status::INVALID_ARGUMENT);
+    }
+    let len = usize::try_from(count).map_err(|_| rilu_abi::Status::INVALID_ARGUMENT)?;
+    if !ptr
+        .expose_provenance()
+        .is_multiple_of(core::mem::align_of::<T>())
+    {
+        return Err(rilu_abi::Status::INVALID_ARGUMENT);
+    }
+    // SAFETY: per the caller contract; shape/alignment/overflow checked.
+    Ok(unsafe { core::slice::from_raw_parts(ptr, len) })
+}
+
+/// Mutable form of [`validated_slice`] for out-buffers.
+///
+/// # Safety
+/// Same contract as [`validated_slice`], plus the range must be uniquely
+/// writable for the borrow (no aliasing reads/writes during the call).
+/// # Errors
+/// `INVALID_ARGUMENT` on shape/alignment/overflow violations.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+#[allow(clippy::integer_division)]
+#[allow(clippy::arithmetic_side_effects)]
+pub fn validated_slice_mut<'a, T>(
+    ptr: *mut T,
+    count: u64,
+    max_items: u64,
+) -> Result<&'a mut [T], rilu_abi::Status> {
+    if count == 0 {
+        return if ptr.is_null() {
+            Ok(&mut [])
+        } else {
+            Err(rilu_abi::Status::INVALID_ARGUMENT)
+        };
+    }
+    let elem = core::mem::size_of::<T>() as u64;
+    if ptr.is_null() || count > max_items || (elem != 0 && count > u64::MAX / elem) {
+        return Err(rilu_abi::Status::INVALID_ARGUMENT);
+    }
+    let len = usize::try_from(count).map_err(|_| rilu_abi::Status::INVALID_ARGUMENT)?;
+    if !ptr
+        .expose_provenance()
+        .is_multiple_of(core::mem::align_of::<T>())
+    {
+        return Err(rilu_abi::Status::INVALID_ARGUMENT);
+    }
+    // SAFETY: per the caller contract; shape/alignment/overflow checked.
+    Ok(unsafe { core::slice::from_raw_parts_mut(ptr, len) })
+}
+
+/// Generic by-value copy of a small `Copy` ABI struct after null/alignment
+/// validation (see [`copy_plugin_descriptor`] for the contract).
+/// # Errors
+/// `INVALID_ARGUMENT` for null or misaligned pointers.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn copy_pod<T: Copy>(ptr: *const T) -> Result<T, rilu_abi::Status> {
+    if ptr.is_null()
+        || !ptr
+            .expose_provenance()
+            .is_multiple_of(core::mem::align_of::<T>())
+    {
+        return Err(rilu_abi::Status::INVALID_ARGUMENT);
+    }
+    // SAFETY: per the caller contract (live, aligned T for the copy).
+    Ok(unsafe { ptr.read() })
+}
+
+/// Callback address extraction (for storing fn pointers as `u64` in safe
+/// registry records; murky performs the conversion back at call time).
+#[must_use]
+pub fn status_fn_addr(f: Option<unsafe extern "C" fn(u32) -> rilu_abi::Status>) -> u64 {
+    match f {
+        Some(g) => g as usize as u64,
+        None => 0,
+    }
+}
+
+/// See [`status_fn_addr`] for the `on_kext_loaded` signature.
+#[must_use]
+pub fn kext_loaded_fn_addr(
+    f: Option<unsafe extern "C" fn(u32, *const rilu_abi::KextInfoV1) -> rilu_abi::Status>,
+) -> u64 {
+    match f {
+        Some(g) => g as usize as u64,
+        None => 0,
+    }
+}
+
+/// See [`status_fn_addr`] for the `on_kext_unloaded` signature.
+#[must_use]
+pub fn kext_unloaded_fn_addr(f: Option<unsafe extern "C" fn(u32, u64) -> rilu_abi::Status>) -> u64 {
+    match f {
+        Some(g) => g as usize as u64,
+        None => 0,
+    }
+}
+
+/// Invoke an `on_patcher_ready`/`on_user_ready`/`on_stop` style callback
+/// stored as an address (0 = absent ⇒ `OK` no-op... absent is represented
+/// by the caller checking 0 first; here 0 returns `UNSUPPORTED`).
+///
+/// # Safety
+/// `addr` must be 0 or a live ABI callback with signature
+/// `unsafe extern "C" fn(u32) -> Status` from a registered plugin whose
+/// kext remains loaded for the call.
+#[must_use]
+pub fn call_status_callback(addr: u64, token: u32) -> rilu_abi::Status {
+    if addr == 0 {
+        return rilu_abi::Status::UNSUPPORTED;
+    }
+    let f: unsafe extern "C" fn(u32) -> rilu_abi::Status =
+        // SAFETY: caller contract on `addr`.
+        unsafe { core::mem::transmute::<u64, unsafe extern "C" fn(u32) -> rilu_abi::Status>(addr) };
+    // SAFETY: caller contract on `addr`.
+    unsafe { f(token) }
+}
+
+/// Invoke `on_kext_loaded`.
+///
+/// # Safety
+/// Same contract as [`call_status_callback`]; `info` must be a live
+/// `KextInfoV1` for the call (host-owned copies satisfy this).
+#[must_use]
+pub fn call_kext_loaded_callback(
+    addr: u64,
+    token: u32,
+    info: &rilu_abi::KextInfoV1,
+) -> rilu_abi::Status {
+    if addr == 0 {
+        return rilu_abi::Status::UNSUPPORTED;
+    }
+    let f: unsafe extern "C" fn(u32, *const rilu_abi::KextInfoV1) -> rilu_abi::Status =
+        // SAFETY: caller contract on `addr`.
+        unsafe {
+            core::mem::transmute::<
+                u64,
+                unsafe extern "C" fn(u32, *const rilu_abi::KextInfoV1) -> rilu_abi::Status,
+            >(addr)
+        };
+    // SAFETY: caller contract on `addr`; info is a live reference.
+    unsafe { f(token, info) }
+}
+
+/// Invoke `on_kext_unloaded` (signature `(u32, u64) -> Status`).
+///
+/// # Safety
+/// Same station contract as [`call_status_callback`].
+#[must_use]
+pub fn call_kext_unloaded_callback(addr: u64, token: u32, kext_id: u64) -> rilu_abi::Status {
+    if addr == 0 {
+        return rilu_abi::Status::UNSUPPORTED;
+    }
+    let f: unsafe extern "C" fn(u32, u64) -> rilu_abi::Status =
+        // SAFETY: caller contract on `addr`.
+        unsafe { core::mem::transmute::<u64, unsafe extern "C" fn(u32, u64) -> rilu_abi::Status>(addr) };
+    // SAFETY: caller contract on `addr`.
+    unsafe { f(token, kext_id) }
+}

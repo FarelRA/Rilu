@@ -12,3 +12,9 @@ _memcmp
 _bzero
 _kern_os_malloc
 _kern_os_free
+# The single host symbol plugins import (resolved by kxld from Rilu.kext).
+_RILU_HOST_API_V1
+# Glue-only: panic handler calls XNU panic (noreturn) — rilu-plugin-sys.
+_panic
+# Glue-only: start-failure logging before registration exists — rilu-plugin-sys.
+_IOLog

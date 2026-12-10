@@ -16,6 +16,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use rilu_abi::Status;
 use rilu_murky::{KernelAlloc, KernelMemory};
+use rilu_pristine::journal::MemoryAccess;
 
 use crate::image;
 use crate::kext;
@@ -108,11 +109,67 @@ pub fn phase_b() {
     }
     USER_READY.store(true, Ordering::Release);
     rilu_murky::log_str(2, "rilu: phase B done (user-ready)");
+    crate::registry::deliver_user_ready();
 }
 
 /// `thread_call` trampoline (safe body; called from murky's one-shot).
 pub extern "C" fn phase_b_trampoline(_param: *mut c_void, _arg: *mut c_void) {
     phase_b();
+}
+
+/// Current Darwin major version parsed from the kernel `version` string
+/// (`"Darwin Kernel Version X.Y..."`), when Phase A loaded symbols.
+#[must_use]
+pub fn current_darwin_major() -> Option<u16> {
+    let addr = with_host(|state: &mut HostState| -> Option<u64> {
+        let table = state.symbols.as_ref()?;
+        let img = state.image.as_ref()?;
+        let entry = table
+            .entries
+            .iter()
+            .find(|e| e.name.as_slice() == b"_version" || e.name.as_slice() == b"version")?;
+        if entry.value == 0 {
+            return None;
+        }
+        Some(img.slide_addr(entry.value))
+    })?;
+    let mut buf = [0u8; 256];
+    KernelMemory.read_bytes(addr, &mut buf).ok()?;
+    let text = core::str::from_utf8(&buf).ok()?;
+    let marker = "Darwin Kernel Version ";
+    let start = text.find(marker)?.checked_add(marker.len())?;
+    let digits: alloc::string::String = text[start..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse::<u16>().ok()
+}
+
+/// Marketing version packed for a Darwin major (21→12 … 24→15, 25→26).
+#[must_use]
+pub fn marketing_packed(darwin_major: u16) -> u32 {
+    let marketing = match darwin_major {
+        21 => 12,
+        22 => 13,
+        23 => 14,
+        24 => 15,
+        25 => 26,
+        other if other > 25 => u32::from(other) + 1,
+        other => u32::from(other).saturating_sub(9),
+    };
+    marketing << 16
+}
+
+/// Active run mode from boot args (`-x` ⇒ safe mode; recovery detection
+/// via ramdisk properties lands with M3 services).
+#[must_use]
+pub fn current_run_mode() -> u32 {
+    let mut probe = [0u8; 8];
+    if rilu_murky::boot_arg("-x", &mut probe).is_some() {
+        rilu_abi::RUN_MODE_SAFE
+    } else {
+        rilu_abi::RUN_MODE_NORMAL
+    }
 }
 
 /// Schedule Phase B once. Safe to call repeatedly; the atomic guards in

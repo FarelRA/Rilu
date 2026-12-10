@@ -113,16 +113,21 @@ unloaded.
 
 ### Work
 
-- [ ] Final `HostApiV1`, sub-tables, `PluginDescriptorV1`, callbacks, `Status` matrix.
-- [ ] `rilu-plugin` safe SDK, `rilu-plugin-sys` entry/allocator/panic, `rilu-plugin-macros`.
-- [ ] `PluginCell`, callback shims, capability policy, dependency resolution.
-- [ ] `rilu-host::sim` host simulator with mock memory, fault injection, ABI matrix.
-- [ ] C layout-oracle fixture (host-only; C plugin source is dropped for v1).
-- [ ] Example plugin and the `new-plugin` template.
-- [ ] ABI snapshot (`abi.json`), semver-checks, docs.
-- [ ] Plugin audit: import allowlist, `#![forbid(unsafe_code)]`, dependency check.
+- [x] Final `HostApiV1`, sub-tables, `PluginDescriptorV1`, callbacks, `Status` matrix.
+- [x] `rilu-plugin` safe SDK, `rilu-plugin-sys` entry/allocator/panic, `rilu-plugin-macros`.
+- [x] `PluginCell`, callback shims, capability policy, dependency resolution.
+- [x] `rilu-host::sim` host simulator with mock memory, fault injection, ABI matrix.
+- [x] C layout-oracle fixture (host-only; C plugin source is dropped for v1).
+- [x] Example plugin and the `new-plugin` template.
+- [x] ABI snapshot (`abi.json`), semver-checks, docs.
+- [x] Plugin audit: import allowlist, `#![forbid(unsafe_code)]`, dependency check.
 
 ### Exit criteria
+
+Status 2026-12-10: host-proven (simulator tests incl. macro-generated manifest,
+rollback-on-error, UUID gating, disable args, reserved capabilities; example
+plugin links/audits on `macos-26-intel`). VM criterion below remains pending
+a configured Intel DUT (see M1 status).
 
 - Example plugin registers, applies 3 patches, rolls back on error, unloads cleanly.
 - ABI 1.0 plugin runs on a 1.0 host; a descriptor claiming a future minor is rejected

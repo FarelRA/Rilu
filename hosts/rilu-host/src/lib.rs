@@ -22,3 +22,5 @@ pub mod abi;
 pub mod instr;
 /// Mach-O parser + structural kext audit.
 pub mod macho;
+/// Host plugin simulator (mock memory + real journal semantics).
+pub mod sim;

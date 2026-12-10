@@ -154,29 +154,462 @@ unsafe extern "C" fn abi_log(_level: u32, msg: StrRef) {
 }
 
 unsafe extern "C" fn abi_register(
-    _desc: *const PluginDescriptorV1,
+    desc: *const PluginDescriptorV1,
     out: *mut RegisterResultV1,
 ) -> Status {
     if out.is_null() {
         return Status::INVALID_ARGUMENT;
     }
-    // SAFETY: `out` is caller-provided writable storage per abi.md §4.2;
-    // only scalar fields are written, and `desc` is never dereferenced
-    // before the registry exists (M1 validates it inside murky/hack).
+    let outcome = match rilu_murky::copy_plugin_descriptor(desc) {
+        Ok(copy) => rilu_hack::registry::register(copy),
+        Err(e) => rilu_hack::registry::RegisterOutcome {
+            status: e,
+            token: 0,
+            granted: 0,
+        },
+    };
+    // SAFETY: `out` is caller-provided writable storage per abi.md §4.2.
     unsafe {
-        (*out).status = Status::DISABLED;
-        (*out).token = 0;
-        (*out).granted_capabilities = 0;
+        (*out).status = outcome.status;
+        (*out).token = outcome.token;
+        (*out).granted_capabilities = outcome.granted;
         (*out).host_version = HOST_VERSION;
         (*out).host_abi = RILU_ABI_VERSION_CONST;
     }
-    Status::DISABLED
+    outcome.status
 }
 
-unsafe extern "C" fn abi_unregister(_token: u32) -> Status {
-    // No registration can have succeeded yet (M0); fail closed.
-    Status::DISABLED
+unsafe extern "C" fn abi_unregister(token: u32) -> Status {
+    rilu_hack::registry::unregister(token)
 }
+
+// ---- sub-table implementations (thin glue over rilu-hack) --------------------
+
+fn status_of(r: Result<(), Status>) -> Status {
+    match r {
+        Ok(()) => Status::OK,
+        Err(e) => e,
+    }
+}
+
+unsafe extern "C" fn cap_has(token: u32, cap: u64) -> u8 {
+    rilu_hack::registry::capability_has(token, cap)
+}
+
+unsafe extern "C" fn kernel_os_version(out: *mut rilu_abi::OsVersion) -> Status {
+    if out.is_null() {
+        return Status::INVALID_ARGUMENT;
+    }
+    let Some(darwin) = rilu_hack::boot::current_darwin_major() else {
+        return Status::NOT_FOUND;
+    };
+    let packed = rilu_hack::boot::marketing_packed(darwin);
+    // SAFETY: out is caller-provided writable storage (checked non-null).
+    unsafe {
+        (*out).major = u16::try_from(packed >> 16).unwrap_or(0);
+        (*out).minor = u16::try_from((packed >> 8) & 0xff).unwrap_or(0);
+        (*out).patch = u16::try_from(packed & 0xff).unwrap_or(0);
+        (*out).darwin_major = darwin;
+    }
+    Status::OK
+}
+
+unsafe extern "C" fn kernel_run_mode() -> u32 {
+    rilu_hack::boot::current_run_mode()
+}
+
+unsafe extern "C" fn kernel_collection() -> u8 {
+    match rilu_hack::boot::current_darwin_major() {
+        Some(d) => u8::from(d >= 20),
+        None => 1, // supported range is macOS 12+ (Darwin 21+)
+    }
+}
+
+fn names_from_slice(
+    names: rilu_abi::SliceRef<StrRef>,
+) -> Result<alloc::vec::Vec<alloc::string::String>, Status> {
+    let slice = rilu_murky::validated_slice(names.ptr, names.len, 64)?;
+    let mut out = alloc::vec::Vec::new();
+    out.try_reserve(slice.len())
+        .map_err(|_| Status::NO_MEMORY)?;
+    for item in slice {
+        let bytes = rilu_murky::validated_slice(item.ptr, item.len, rilu_abi::MAX_STR)?;
+        let text = core::str::from_utf8(bytes).map_err(|_| Status::INVALID_ARGUMENT)?;
+        out.push(alloc::string::String::from(text));
+    }
+    Ok(out)
+}
+
+unsafe extern "C" fn symbols_resolve(
+    token: u32,
+    names: rilu_abi::SliceRef<StrRef>,
+    out: *mut u64,
+) -> Status {
+    if out.is_null() {
+        return Status::INVALID_ARGUMENT;
+    }
+    let owned = match names_from_slice(names) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let refs: alloc::vec::Vec<&str> = owned.iter().map(alloc::string::String::as_str).collect();
+    match rilu_hack::registry::symbols_resolve(token, &refs) {
+        Ok(handle) => {
+            // SAFETY: out checked non-null above; caller contract.
+            unsafe { *out = handle };
+            Status::OK
+        }
+        Err(e) => e,
+    }
+}
+
+unsafe extern "C" fn symbols_resolve_in_kext(
+    token: u32,
+    kext: u64,
+    names: rilu_abi::SliceRef<StrRef>,
+    out: *mut u64,
+) -> Status {
+    if out.is_null() {
+        return Status::INVALID_ARGUMENT;
+    }
+    let owned = match names_from_slice(names) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let refs: alloc::vec::Vec<&str> = owned.iter().map(alloc::string::String::as_str).collect();
+    match rilu_hack::registry::symbols_resolve_in_kext(token, kext, &refs) {
+        Ok(handle) => {
+            // SAFETY: out checked non-null above.
+            unsafe { *out = handle };
+            Status::OK
+        }
+        Err(e) => e,
+    }
+}
+
+unsafe extern "C" fn symbols_read(
+    token: u32,
+    symbol: u64,
+    offset: u64,
+    out: *mut u8,
+    len: u64,
+) -> Status {
+    match rilu_murky::validated_slice_mut(out, len, 1 << 20) {
+        Ok(buf) => status_of(rilu_hack::registry::symbols_read(
+            token, symbol, offset, buf,
+        )),
+        Err(e) => e,
+    }
+}
+
+unsafe extern "C" fn symbols_size(token: u32, symbol: u64, out: *mut u64) -> Status {
+    if out.is_null() {
+        return Status::INVALID_ARGUMENT;
+    }
+    let mut value = 0u64;
+    match rilu_hack::registry::symbols_size(token, symbol, &mut value) {
+        Ok(()) => {
+            // SAFETY: out checked non-null above.
+            unsafe { *out = value };
+            Status::OK
+        }
+        Err(e) => e,
+    }
+}
+
+unsafe extern "C" fn patches_apply(
+    token: u32,
+    request: *const rilu_abi::PatchRequestV1,
+    out: *mut u32,
+) -> Status {
+    if out.is_null() {
+        return Status::INVALID_ARGUMENT;
+    }
+    let req = match rilu_murky::copy_pod(request) {
+        Ok(r) => r,
+        Err(e) => return e,
+    };
+    match rilu_hack::registry::patch_apply(token, &req) {
+        Ok(id) => {
+            // SAFETY: out checked non-null above.
+            unsafe { *out = id };
+            Status::OK
+        }
+        Err(e) => e,
+    }
+}
+
+unsafe extern "C" fn patches_revert(token: u32, patch: u32) -> Status {
+    status_of(rilu_hack::registry::patch_revert(token, patch))
+}
+
+unsafe extern "C" fn patches_revert_all(token: u32) -> Status {
+    status_of(rilu_hack::registry::patch_revert_all(token))
+}
+
+fn ident_bytes(id: StrRef) -> Result<alloc::vec::Vec<u8>, Status> {
+    let slice = rilu_murky::validated_slice(id.ptr, id.len, rilu_abi::MAX_STR)?;
+    Ok(slice.to_vec())
+}
+
+unsafe extern "C" fn kexts_version(
+    token: u32,
+    id: StrRef,
+    out: *mut rilu_abi::KextVersion,
+) -> Status {
+    if out.is_null() {
+        return Status::INVALID_ARGUMENT;
+    }
+    let bytes = match ident_bytes(id) {
+        Ok(b) => b,
+        Err(e) => return e,
+    };
+    let mut value = rilu_abi::KextVersion {
+        major: 0,
+        minor: 0,
+        patch: 0,
+        build: 0,
+    };
+    match rilu_hack::registry::kext_version(token, &bytes, &mut value) {
+        Ok(()) => {
+            // SAFETY: out checked non-null above.
+            unsafe { *out = value };
+            Status::OK
+        }
+        Err(e) => e,
+    }
+}
+
+unsafe extern "C" fn kexts_is_loaded(token: u32, id: StrRef) -> u8 {
+    match ident_bytes(id) {
+        Ok(bytes) => rilu_hack::registry::kext_is_loaded(token, &bytes),
+        Err(_) => 0,
+    }
+}
+
+unsafe extern "C" fn kexts_uuid(token: u32, id: StrRef, out: *mut u8) -> Status {
+    if out.is_null() {
+        return Status::INVALID_ARGUMENT;
+    }
+    let bytes = match ident_bytes(id) {
+        Ok(b) => b,
+        Err(e) => return e,
+    };
+    let mut value = [0u8; 16];
+    match rilu_hack::registry::kext_uuid(token, &bytes, &mut value) {
+        Ok(()) => {
+            // SAFETY: out is caller-provided 16-byte storage (checked).
+            unsafe {
+                core::ptr::copy_nonoverlapping(value.as_ptr(), out, 16);
+            }
+            Status::OK
+        }
+        Err(e) => e,
+    }
+}
+
+unsafe extern "C" fn user_patch(
+    _token: u32,
+    _request: *const rilu_abi::UserPatchRequestV1,
+    _out: *mut u32,
+) -> Status {
+    // Reserved for ABI 1.1: v1 always UNSUPPORTED (abi.md §7.7).
+    Status::UNSUPPORTED
+}
+
+unsafe extern "C" fn user_revert(_token: u32, _patch: u32) -> Status {
+    Status::UNSUPPORTED
+}
+
+fn buffer_precheck(out: *mut u8, out_len: *mut u64) -> Result<(), Status> {
+    if out_len.is_null() {
+        return Err(Status::INVALID_ARGUMENT);
+    }
+    // SAFETY: out_len checked non-null immediately above.
+    let cap = unsafe { *out_len };
+    if out.is_null() && cap != 0 {
+        return Err(Status::INVALID_ARGUMENT);
+    }
+    Ok(())
+}
+
+unsafe extern "C" fn device_get_property(
+    token: u32,
+    _device_path: StrRef,
+    _key: StrRef,
+    out: *mut u8,
+    out_len: *mut u64,
+) -> Status {
+    if buffer_precheck(out, out_len).is_err() {
+        return Status::INVALID_ARGUMENT;
+    }
+    // SAFETY: out_len checked non-null by buffer_precheck.
+    let needed = unsafe { &mut *out_len };
+    status_of(rilu_hack::services::device_property(token, needed))
+}
+
+unsafe extern "C" fn efi_get_variable(
+    token: u32,
+    _name: StrRef,
+    out: *mut u8,
+    out_len: *mut u64,
+) -> Status {
+    if buffer_precheck(out, out_len).is_err() {
+        return Status::INVALID_ARGUMENT;
+    }
+    // SAFETY: out_len checked non-null above.
+    let needed = unsafe { &mut *out_len };
+    status_of(rilu_hack::services::efi_variable(token, needed))
+}
+
+unsafe extern "C" fn nvram_get(
+    token: u32,
+    _name: StrRef,
+    out: *mut u8,
+    out_len: *mut u64,
+) -> Status {
+    if buffer_precheck(out, out_len).is_err() {
+        return Status::INVALID_ARGUMENT;
+    }
+    // SAFETY: out_len checked non-null above.
+    let needed = unsafe { &mut *out_len };
+    status_of(rilu_hack::services::nvram_get(token, needed))
+}
+
+unsafe extern "C" fn nvram_set(
+    token: u32,
+    _name: StrRef,
+    _value: rilu_abi::SliceRef<u8>,
+) -> Status {
+    status_of(rilu_hack::services::nvram_set(token))
+}
+
+unsafe extern "C" fn files_read(
+    token: u32,
+    _path: StrRef,
+    out: *mut u8,
+    out_len: *mut u64,
+) -> Status {
+    if buffer_precheck(out, out_len).is_err() {
+        return Status::INVALID_ARGUMENT;
+    }
+    // SAFETY: out_len checked non-null above.
+    let needed = unsafe { &mut *out_len };
+    status_of(rilu_hack::services::file_read(token, needed))
+}
+
+unsafe extern "C" fn boot_get(
+    _token: u32,
+    name: StrRef,
+    out: *mut u8,
+    out_len: *mut u64,
+) -> Status {
+    if buffer_precheck(out, out_len).is_err() {
+        return Status::INVALID_ARGUMENT;
+    }
+    let name_bytes =
+        match rilu_murky::validated_slice(name.ptr, name.len, rilu_abi::MAX_BOOT_ARG_NAME) {
+            Ok(b) => b,
+            Err(e) => return e,
+        };
+    let Ok(name_str) = core::str::from_utf8(name_bytes) else {
+        return Status::INVALID_ARGUMENT;
+    };
+    // SAFETY: out/out_len checked non-null; out_len is the capacity in/out.
+    unsafe {
+        let cap = usize::try_from(*out_len).unwrap_or(0);
+        let Ok(buf) =
+            rilu_murky::validated_slice_mut(out, u64::try_from(cap).unwrap_or(u64::MAX), 4096)
+        else {
+            return Status::INVALID_ARGUMENT;
+        };
+        match rilu_murky::boot_arg(name_str, buf) {
+            Some(n) => {
+                *out_len = u64::try_from(n).unwrap_or(u64::MAX);
+                Status::OK
+            }
+            None => Status::NOT_FOUND,
+        }
+    }
+}
+
+/// Sub-tables (immutable; `Sync` via plain data + fn pointers).
+pub static CAPABILITY_API: rilu_abi::CapabilityApiV1 = rilu_abi::CapabilityApiV1 {
+    size: 16,
+    abi: RILU_ABI_VERSION_CONST,
+    has: Some(cap_has),
+};
+/// Kernel sub-table.
+pub static KERNEL_API: rilu_abi::KernelApiV1 = rilu_abi::KernelApiV1 {
+    size: 32,
+    abi: RILU_ABI_VERSION_CONST,
+    os_version: Some(kernel_os_version),
+    run_mode: Some(kernel_run_mode),
+    kernel_collection: Some(kernel_collection),
+};
+/// Symbol sub-table.
+pub static SYMBOL_API: rilu_abi::SymbolApiV1 = rilu_abi::SymbolApiV1 {
+    size: 40,
+    abi: RILU_ABI_VERSION_CONST,
+    resolve: Some(symbols_resolve),
+    resolve_in_kext: Some(symbols_resolve_in_kext),
+    read: Some(symbols_read),
+    symbol_size: Some(symbols_size),
+};
+/// Patch sub-table.
+pub static PATCH_API: rilu_abi::PatchApiV1 = rilu_abi::PatchApiV1 {
+    size: 32,
+    abi: RILU_ABI_VERSION_CONST,
+    apply: Some(patches_apply),
+    revert: Some(patches_revert),
+    revert_all: Some(patches_revert_all),
+};
+/// Kext sub-table.
+pub static KEXT_API: rilu_abi::KextApiV1 = rilu_abi::KextApiV1 {
+    size: 32,
+    abi: RILU_ABI_VERSION_CONST,
+    version: Some(kexts_version),
+    is_loaded: Some(kexts_is_loaded),
+    uuid: Some(kexts_uuid),
+};
+/// User sub-table (reserved; always `UNSUPPORTED`).
+pub static USER_API: rilu_abi::UserApiV1 = rilu_abi::UserApiV1 {
+    size: 24,
+    abi: RILU_ABI_VERSION_CONST,
+    patch: Some(user_patch),
+    revert: Some(user_revert),
+};
+/// Device sub-table.
+pub static DEVICE_API: rilu_abi::DeviceApiV1 = rilu_abi::DeviceApiV1 {
+    size: 16,
+    abi: RILU_ABI_VERSION_CONST,
+    get_property: Some(device_get_property),
+};
+/// EFI sub-table.
+pub static EFI_API: rilu_abi::EfiApiV1 = rilu_abi::EfiApiV1 {
+    size: 16,
+    abi: RILU_ABI_VERSION_CONST,
+    get_variable: Some(efi_get_variable),
+};
+/// NVRAM sub-table.
+pub static NVRAM_API: rilu_abi::NvramApiV1 = rilu_abi::NvramApiV1 {
+    size: 24,
+    abi: RILU_ABI_VERSION_CONST,
+    get: Some(nvram_get),
+    set: Some(nvram_set),
+};
+/// File sub-table.
+pub static FILE_API: rilu_abi::FileApiV1 = rilu_abi::FileApiV1 {
+    size: 16,
+    abi: RILU_ABI_VERSION_CONST,
+    read: Some(files_read),
+};
+/// Boot sub-table.
+pub static BOOT_API: rilu_abi::BootApiV1 = rilu_abi::BootApiV1 {
+    size: 16,
+    abi: RILU_ABI_VERSION_CONST,
+    get: Some(boot_get),
+};
 
 /// ABI version re-exported for the table initializer.
 const RILU_ABI_VERSION_CONST: AbiVersion = AbiVersion {
@@ -199,17 +632,17 @@ pub static RILU_HOST_API_V1: SyncHostApi = SyncHostApi(HostApiV1 {
     log: abi_log,
     register: abi_register,
     unregister: abi_unregister,
-    capabilities: core::ptr::null(),
-    kernel: core::ptr::null(),
-    symbols: core::ptr::null(),
-    patches: core::ptr::null(),
-    kexts: core::ptr::null(),
-    user: core::ptr::null(),
-    device: core::ptr::null(),
-    efi: core::ptr::null(),
-    nvram: core::ptr::null(),
-    files: core::ptr::null(),
-    boot: core::ptr::null(),
+    capabilities: core::ptr::addr_of!(CAPABILITY_API),
+    kernel: core::ptr::addr_of!(KERNEL_API),
+    symbols: core::ptr::addr_of!(SYMBOL_API),
+    patches: core::ptr::addr_of!(PATCH_API),
+    kexts: core::ptr::addr_of!(KEXT_API),
+    user: core::ptr::addr_of!(USER_API),
+    device: core::ptr::addr_of!(DEVICE_API),
+    efi: core::ptr::addr_of!(EFI_API),
+    nvram: core::ptr::addr_of!(NVRAM_API),
+    files: core::ptr::addr_of!(FILE_API),
+    boot: core::ptr::addr_of!(BOOT_API),
 });
 
 // ---- kmod_info ----------------------------------------------------------------

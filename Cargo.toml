@@ -13,6 +13,7 @@ members = [
     "crates/rilu-plugin",
     "crates/rilu-plugin-macros",
     "crates/rilu-plugin-sys",
+    "examples/rilu-plugin-example",
     "hosts/xtask",
     "hosts/rilu-host",
     "hosts/rilu-build",

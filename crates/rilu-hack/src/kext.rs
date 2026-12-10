@@ -50,6 +50,8 @@ pub struct LoadedKextInfo {
     pub uuid: [u8; 16],
     /// Image size in bytes (kmod size field).
     pub size_bytes: u64,
+    /// Runtime Mach-O header address (kmod address field).
+    pub addr: u64,
 }
 
 fn parse_packed(bytes: &[u8]) -> Option<u32> {
@@ -164,6 +166,7 @@ pub fn enumerate_loaded<M: MemoryAccess>(
             version,
             uuid,
             size_bytes,
+            addr: address,
         });
         current = next;
     }

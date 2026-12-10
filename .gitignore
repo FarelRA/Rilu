@@ -1,5 +1,5 @@
 # Build outputs
-/target/
+target/
 /dist/
 *.dSYM/
 *.zip

@@ -1,0 +1,18 @@
+[package]
+name = "rilu-plugin-example"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+description = "Reference Rilu plugin (author crate; see glue crate for entry)"
+
+[lib]
+crate-type = ["rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+rilu-plugin = { path = "../../crates/rilu-plugin" }
+
+
+[lints]
+workspace = true
