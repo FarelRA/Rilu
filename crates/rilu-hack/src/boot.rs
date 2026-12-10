@@ -85,8 +85,15 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
         let mut hexbuf = *b"RILU-BASE=0x0000000000000000";
         let mut v = base;
         for i in (0..16).rev() {
-            let digit = (v & 0xf) as u8;
-            hexbuf[12 + i] = if digit < 10 { b'0' + digit } else { b'a' + digit - 10 };
+            let digit = u8::try_from(v & 0xf).unwrap_or(0);
+            let ch = if digit < 10 {
+                b'0'.checked_add(digit).unwrap_or(b'0')
+            } else {
+                b'a'.checked_add(digit.wrapping_sub(10)).unwrap_or(b'a')
+            };
+            if let Some(slot) = hexbuf.get_mut(12 + i) {
+                *slot = ch;
+            }
             v >>= 4;
         }
         rilu_murky::serial_write(&hexbuf);
