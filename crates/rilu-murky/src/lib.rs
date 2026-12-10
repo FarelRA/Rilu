@@ -1138,3 +1138,23 @@ pub fn serial_write(bytes: &[u8]) {
         let _ = bytes;
     }
 }
+
+/// Volatile 8-byte read at a raw kernel address (VM diagnostics).
+/// Returns 0 on the host-mock / non-x86_64 builds.
+///
+/// Caller contract: `addr` must be a mapped, readable kernel address.
+/// (Safe wrapper by murky-boundary convention; see `validated_slice`.)
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+#[must_use]
+pub fn read_qword(addr: u64) -> u64 {
+    #[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+    {
+        // SAFETY: per caller contract.
+        unsafe { core::ptr::read_volatile(addr as *const u64) }
+    }
+    #[cfg(not(all(not(feature = "host-mock"), target_arch = "x86_64")))]
+    {
+        let _ = addr;
+        0
+    }
+}

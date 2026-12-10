@@ -102,6 +102,27 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
         rilu_murky::serial_write(b"\n");
     }
     rilu_murky::serial_write(b"RILU-AFTER-KHDR\n");
+    // Debug: dump first qword at the resolved base (faults here if unmapped).
+    {
+        let dump = rilu_murky::read_qword(base);
+        let mut hexbuf = *b"RILU-DUMP0=0x0000000000000000\n";
+        let mut v = dump;
+        for i in (0..16).rev() {
+            let digit = u8::try_from(v & 0xf).unwrap_or(0);
+            let ch = if digit < 10 {
+                b'0'.checked_add(digit).unwrap_or(b'0')
+            } else {
+                b'a'.checked_add(digit.wrapping_sub(10)).unwrap_or(b'a')
+            };
+            if let Some(idx) = 13usize.checked_add(i)
+                && let Some(slot) = hexbuf.get_mut(idx)
+            {
+                *slot = ch;
+            }
+            v >>= 4;
+        }
+        rilu_murky::serial_write(&hexbuf);
+    }
     rilu_murky::log_str(2, "rilu: phase A parsing kernel image");
     let img = image::parse_image(&mem, base)?;
     rilu_murky::log_str(2, "rilu: phase A image parsed");
