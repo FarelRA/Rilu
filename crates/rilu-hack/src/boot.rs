@@ -84,56 +84,31 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
         return Err(Status::NOT_FOUND);
     }
     rilu_murky::serial_write(b"RILU-AFTER-KHDR\n");
-    // Runtime kernel base from the _kmod list: the head entry is the most
-    // recently loaded kext (often Rilu itself — its symtab has 3 symbols),
-    // so walk the list for the kernel's own entry: the one whose image has
-    // a __TEXT segment at a kernel-space linked vmaddr.
+    // Runtime kernel base: the _mh_execute_header symbol value is not the
+    // mapped runtime header in recovery/kernelcollection boots (reading it
+    // faults), and the _kmod list contains only loaded kexts (Rilu first).
+    // Lilu-style recovery: scan down 2MB-aligned candidates from a known
+    // runtime kernel function address (IOLog via GOT, slide-applied) to the
+    // Mach-O header. Kernel text is one contiguous mapping, so the scan
+    // hits the header before any unmapped candidate.
     let kmod_candidate = {
-        let head_addr = rilu_murky::kmod_list_head_addr();
         let mut out = 0u64;
-        if head_addr != 0 {
-            let mut hdr = [0u8; 8];
-            if mem.read_bytes(head_addr, &mut hdr).is_ok() {
-                let mut current = u64::from_le_bytes(hdr);
-                let mut walked = 0u32;
-                while current != 0 && walked < 1024 {
-                    walked = walked.saturating_add(1);
-                    let next = if mem.read_bytes(current, &mut hdr).is_ok() {
-                        u64::from_le_bytes(hdr)
-                    } else {
-                        0
-                    };
-                    let entry_addr = if mem
-                        .read_bytes(current.wrapping_add(156), &mut hdr)
-                        .is_ok()
-                    {
-                        u64::from_le_bytes(hdr)
-                    } else {
-                        0
-                    };
-                    // Debug: dump entry name + addr for the first few entries.
-                    if walked <= 6 {
-                        let mut namebuf = [0u8; 32];
-                        if mem.read_bytes(current.wrapping_add(16), &mut namebuf).is_ok() {
-                            let nlen = namebuf.iter().position(|&b| b == 0).unwrap_or(32);
-                            if let Some(nm) = namebuf.get(..nlen) {
-                                rilu_murky::serial_write(b"RILU-KENTRY=");
-                                rilu_murky::serial_write(nm);
-                                rilu_murky::serial_write(b"\n");
-                            }
-                        }
-                    }
-                    if entry_addr != 0
-                        && let Ok(img) = image::parse_image(&mem, entry_addr)
-                        && img
-                            .segments
-                            .iter()
-                            .any(|s| s.name_bytes() == b"__TEXT" && s.vmaddr >= 0xffff_ff80_0000_0000)
-                    {
-                        out = entry_addr;
-                        break;
-                    }
-                    current = next;
+        let anchor = rilu_murky::iolong_runtime_addr();
+        if anchor != 0 {
+            let mut cand = anchor & !0x1f_ffffu64;
+            let mut steps = 0u32;
+            while steps < 64 {
+                steps = steps.saturating_add(1);
+                let qword = rilu_murky::read_qword(cand);
+                let magic = u32::try_from(qword & 0xffff_ffff).unwrap_or(0);
+                let cpu = u32::try_from(qword >> 32).unwrap_or(0);
+                if magic == 0xfeed_facf && cpu == 0x0100_0007 {
+                    out = cand;
+                    break;
+                }
+                match cand.checked_sub(0x20_0000) {
+                    Some(v) => cand = v,
+                    None => break,
                 }
             }
         }
