@@ -24,6 +24,12 @@ trap 'rm -rf "$TMP"' EXIT
 [[ -f "$TMP/BOOT.img" ]] || die "BOOT.img not found in $ISO"
 cp "$TMP/BOOT.img" "$OUT"
 
+# Control mode: pass the stock LongQT image through untouched.
+if [[ "${SKIP_RILU:-}" == "1" ]]; then
+    echo "inject: SKIP_RILU=1 control mode — stock BOOT.img untouched"
+    exit 0
+fi
+
 mcopy -s -i "$OUT" "$KEXT" ::/EFI/OC/Kexts/Rilu.kext
 
 mcopy -i "$OUT" ::/EFI/OC/config.plist "$TMP/config.plist"
