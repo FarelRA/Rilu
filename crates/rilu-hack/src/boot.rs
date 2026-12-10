@@ -188,9 +188,7 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
                 } else {
                     b'a'.checked_add(digit.wrapping_sub(10)).unwrap_or(b'a')
                 };
-                if let Some(idx) = i
-                    && let Some(slot) = hexbuf.get_mut(idx)
-                {
+                if let Some(slot) = hexbuf.get_mut(i) {
                     *slot = ch;
                 }
                 v >>= 4;
