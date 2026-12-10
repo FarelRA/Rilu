@@ -122,7 +122,7 @@ jobs:
         with:
           name: vm-logs-${{ github.sha }}
           path: |
-            /tmp/rilu-vm-manual/serial.log
-            /tmp/rilu-vm-manual/last-frame.txt
-            /tmp/rilu-vm-manual/frame.ppm
+            /tmp/rilu-vm/serial.log
+            /tmp/rilu-vm/frame.txt
+            /tmp/rilu-vm/frame.ppm
           if-no-files-found: warn
