@@ -637,14 +637,20 @@ fn err_status(result: Result<(), Status>) -> Status {
 
 /// Shim: `on_patcher_ready`.
 pub fn shim_patcher_ready<P: Plugin>(cell: &'static PluginCell<P>, token: u32) -> Status {
+    rilu_murky::serial_write(b"PLUGIN-CALLBACK-READY\n");
     let backend = backend_for_token(token);
-    err_status(cell.with_plugin(&backend, P::on_patcher_ready))
+    let st = err_status(cell.with_plugin(&backend, P::on_patcher_ready));
+    rilu_murky::serial_write(b"PLUGIN-CALLBACK-DONE\n");
+    st
 }
 
 /// Shim: `on_user_ready`.
 pub fn shim_user_ready<P: Plugin>(cell: &'static PluginCell<P>, token: u32) -> Status {
+    rilu_murky::serial_write(b"PLUGIN-CALLBACK-USERREADY\n");
     let backend = backend_for_token(token);
-    err_status(cell.with_plugin(&backend, P::on_user_ready))
+    let st = err_status(cell.with_plugin(&backend, P::on_user_ready));
+    rilu_murky::serial_write(b"PLUGIN-CALLBACK-USERREADY-DONE\n");
+    st
 }
 
 /// Shim: `on_stop` (exactly once; host enforces too).
@@ -751,9 +757,11 @@ pub fn plugin_kmod_start<P: Plugin>(
 ) -> i32 {
     rilu_murky::serial_write(b"PLUGIN-START\n");
     let Some(host) = host_api() else {
+        rilu_murky::serial_write(b"PLUGIN-HOST-MISSING\n");
         rilu_murky::log_str(0, "rilu-plugin: host table missing/incompatible");
         return rilu_abi::KERN_FAILURE;
     };
+    rilu_murky::serial_write(b"PLUGIN-HOST-OK\n");
     // SAFETY: single-threaded load path, before register (see DescriptorCell::fill).
     unsafe { desc_cell.fill(desc) };
     let mut out = rilu_abi::RegisterResultV1 {
@@ -763,8 +771,10 @@ pub fn plugin_kmod_start<P: Plugin>(
         host_version: 0,
         host_abi: rilu_abi::AbiVersion { major: 0, minor: 0 },
     };
+    rilu_murky::serial_write(b"PLUGIN-PREREGISTER\n");
     // SAFETY: host.register per ABI signature; desc_cell lives in __DATA.
     let st = unsafe { (host.register)(desc_cell.as_ptr(), core::ptr::addr_of_mut!(out)) };
+    rilu_murky::serial_write(b"PLUGIN-POSTREGISTER\n");
     match st {
         Status::OK => {
             rilu_murky::serial_write(b"PLUGIN-REGISTERED\n");

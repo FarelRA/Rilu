@@ -1153,20 +1153,6 @@ pub fn kmod_var_addr() -> u64 {
     }
 }
 
-/// Runtime address of the kernel's `IOLog` (GOT-loaded, slide-applied).
-/// Used to locate the kernel header by downward scan (see `hack::boot`).
-#[must_use]
-pub fn iolong_runtime_addr() -> u64 {
-    #[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
-    {
-        IOLog as usize as u64
-    }
-    #[cfg(not(all(not(feature = "host-mock"), target_arch = "x86_64")))]
-    {
-        0
-    }
-}
-
 /// Caller contract: `addr` must be a mapped, readable kernel address.
 /// (Safe wrapper by murky-boundary convention; see `validated_slice`.)
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
