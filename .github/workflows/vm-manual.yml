@@ -105,9 +105,11 @@ jobs:
       - name: Inject Rilu.kext into OpenCore BOOT.img
         run: |
           chmod +x tests/vm/inject.sh tests/vm/manual-test.sh
+          KEXT=$(find "${{ runner.temp }}/kext" -name Rilu.kext -type d | head -n1)
+          test -n "$KEXT" || { echo "Rilu.kext not found in downloaded artifact:"; find "${{ runner.temp }}/kext" | head -n 30; exit 1; }
           tests/vm/inject.sh \
             "${{ runner.temp }}/longqt/LongQT-OpenCore-v0.7.iso" \
-            "${{ runner.temp }}/kext/Rilu.kext" \
+            "$KEXT" \
             "${{ runner.temp }}/BOOT.img"
       - name: Boot Tahoe recovery with Rilu.kext (KVM)
         env:
