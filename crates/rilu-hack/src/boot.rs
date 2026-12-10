@@ -64,6 +64,7 @@ pub fn phasea_limit() -> u8 {
 /// `rilu.off`) propagate; the caller maps them to `KERN_FAILURE` —
 /// except `DISABLED`, which loads inert by design.
 pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
+    rilu_murky::serial_write(b"RILU-PHASEA-ENTRY\n");
     rilu_murky::log_str(1, "rilu: phase A starting");
     // Boot-arg policy: `rilu.off` disables patching entirely (fail-safe
     // inert load, observability retained).
@@ -73,11 +74,13 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
         PHASE_A_DONE.store(true, Ordering::Release);
         return Err(Status::DISABLED);
     }
+    rilu_murky::serial_write(b"RILU-AFTER-BOOTARG\n");
     rilu_murky::log_str(2, "rilu: phase A boot args ok");
     let base = rilu_murky::kernel_header_addr();
     if base == 0 {
         return Err(Status::NOT_FOUND);
     }
+    rilu_murky::serial_write(b"RILU-AFTER-KHDR\n");
     rilu_murky::log_str(2, "rilu: phase A parsing kernel image");
     let img = image::parse_image(&mem, base)?;
     rilu_murky::log_str(2, "rilu: phase A image parsed");
