@@ -26,6 +26,7 @@ struct SimState {
     boot_args: HashMap<String, String>,
     device_props: HashMap<(String, String), Vec<u8>>,
     efi_vars: HashMap<String, Vec<u8>>,
+    nvram_vars: HashMap<String, Vec<u8>>,
     files: HashMap<String, Vec<u8>>,
     kexts: Vec<SimKext>,
     next_kext_id: u64,
@@ -116,6 +117,7 @@ impl Sim {
                 boot_args: HashMap::new(),
                 device_props: HashMap::new(),
                 efi_vars: HashMap::new(),
+                nvram_vars: HashMap::new(),
                 files: HashMap::new(),
                 kexts: Vec::new(),
                 next_kext_id: 1,
@@ -650,6 +652,22 @@ impl HostBackend for Sim {
         let st = self.state.borrow();
         let value = st.efi_vars.get(name).ok_or(Status::NOT_FOUND)?;
         copy_out(value, out)
+    }
+
+    fn nvram_get(&self, token: u32, name: &str, out: &mut [u8]) -> Result<usize, Status> {
+        self.require(token, rilu_abi::CAP_NVRAM_READ)?;
+        let st = self.state.borrow();
+        let value = st.nvram_vars.get(name).ok_or(Status::NOT_FOUND)?;
+        copy_out(value, out)
+    }
+
+    fn nvram_set(&self, token: u32, name: &str, value: &[u8]) -> Result<(), Status> {
+        self.require(token, rilu_abi::CAP_NVRAM_WRITE)?;
+        self.state
+            .borrow_mut()
+            .nvram_vars
+            .insert(name.to_string(), value.to_vec());
+        Ok(())
     }
 
     fn file_read(&self, token: u32, path: &str, out: &mut [u8]) -> Result<usize, Status> {

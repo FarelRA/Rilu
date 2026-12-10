@@ -41,7 +41,7 @@ pub struct Example {
 #[rilu_plugin(
     id = "dev.rilu.plugin.example",
     name = "Example",
-    capabilities = "kernel_patch, symbol_read, boot_args, file_read, device_info",
+    capabilities = "kernel_patch, symbol_read, boot_args, file_read, device_info, nvram_read",
     deps = [
         ("com.apple.driver.AppleACPIPlatform", "", ""),
         ("com.apple.iokit.IOPCIFamily", "", ""),
@@ -122,6 +122,34 @@ impl Plugin for Example {
             Err(Status::NOT_FOUND) => ctx.log_info("PLUGIN-DEV-MISSING"),
             Err(_) => ctx.log_info("PLUGIN-DEV-MISSING-WRONGSTATUS"),
             Ok(_) => ctx.log_info("PLUGIN-DEV-MISSING-UNEXPECTED-OK"),
+        }
+        // NVRAM-read guest proof (M3): allowlisted variables exist on
+        // the VM (boot-args is set by OpenCore); a non-allowlisted name
+        // must fail closed with NOT_FOUND at the policy layer.
+        let mut nvbuf = [0u8; 64];
+        let mut nv_found = false;
+        for var in ["boot-args", "prev-lang:kbd"] {
+            match ctx.nvram_get(var, &mut nvbuf) {
+                Ok(_) => {
+                    ctx.log_info("PLUGIN-NVRAM-OK");
+                    nv_found = true;
+                    break;
+                }
+                Err(Status::INVALID_ARGUMENT) => {
+                    ctx.log_info("PLUGIN-NVRAM-BIG");
+                    nv_found = true;
+                    break;
+                }
+                Err(_) => {}
+            }
+        }
+        if !nv_found {
+            ctx.log_info("PLUGIN-NVRAM-NOTFOUND-ALL");
+        }
+        match ctx.nvram_get("rilu-missing-var-9f3a", &mut nvbuf) {
+            Err(Status::NOT_FOUND) => ctx.log_info("PLUGIN-NVRAM-MISSING"),
+            Err(_) => ctx.log_info("PLUGIN-NVRAM-MISSING-WRONGSTATUS"),
+            Ok(_) => ctx.log_info("PLUGIN-NVRAM-MISSING-UNEXPECTED-OK"),
         }
         Ok(())
     }

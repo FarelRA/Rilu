@@ -307,6 +307,16 @@ pub trait HostBackend {
     /// # Errors
     /// `UNSUPPORTED` without `EFI_RUNTIME`, `NOT_FOUND`, `INVALID_ARGUMENT`.
     fn efi_variable(&self, token: u32, name: &str, out: &mut [u8]) -> Result<usize>;
+    /// Read an allowlisted NVRAM variable; returns bytes written.
+    /// # Errors
+    /// `UNSUPPORTED` without `NVRAM_READ`, `NOT_FOUND` (absent or not
+    /// allowlisted), `INVALID_ARGUMENT` (buffer too small).
+    fn nvram_get(&self, token: u32, name: &str, out: &mut [u8]) -> Result<usize>;
+    /// Write an allowlisted NVRAM variable (policy: `rilu.nvram=1`).
+    /// # Errors
+    /// `UNSUPPORTED` without `NVRAM_WRITE`, `DISABLED` when the policy
+    /// boot arg is absent, `NOT_FOUND` when not allowlisted.
+    fn nvram_set(&self, token: u32, name: &str, value: &[u8]) -> Result<()>;
     /// Config-root file read (1 MiB cap); returns bytes written.
     /// # Errors
     /// `UNSUPPORTED` without `FILE_READ`, `NOT_FOUND`, `INVALID_ARGUMENT`.
@@ -451,6 +461,20 @@ impl<'a> Context<'a> {
     /// `NOT_FOUND` / `INVALID_ARGUMENT` / `UNSUPPORTED`.
     pub fn file_read(&self, path: &str, out: &mut [u8]) -> Result<usize> {
         self.backend.file_read(self.token, path, out)
+    }
+
+    /// Read an allowlisted NVRAM variable into `out`.
+    /// # Errors
+    /// `UNSUPPORTED` without `NVRAM_READ`, `NOT_FOUND`, `INVALID_ARGUMENT`.
+    pub fn nvram_get(&self, name: &str, out: &mut [u8]) -> Result<usize> {
+        self.backend.nvram_get(self.token, name, out)
+    }
+
+    /// Write an allowlisted NVRAM variable (needs `rilu.nvram=1`).
+    /// # Errors
+    /// `UNSUPPORTED` without `NVRAM_WRITE`, `DISABLED`, `NOT_FOUND`.
+    pub fn nvram_set(&self, name: &str, value: &[u8]) -> Result<()> {
+        self.backend.nvram_set(self.token, name, value)
     }
 }
 

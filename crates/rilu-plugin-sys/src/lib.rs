@@ -511,6 +511,54 @@ impl HostBackend for SysBackend {
         }
     }
 
+    fn nvram_get(&self, token: u32, name: &str, out: &mut [u8]) -> Result<usize, Status> {
+        let host = self.host_or_unsupported()?;
+        let table = host.nvram;
+        if table.is_null() {
+            return Err(Status::UNSUPPORTED);
+        }
+        // SAFETY: bootstrap-validated host table.
+        let table_ref = unsafe { &*table };
+        let Some(get) = table_ref.get else {
+            return Err(Status::UNSUPPORTED);
+        };
+        let mut len = u64::try_from(out.len()).unwrap_or(u64::MAX);
+        // SAFETY: signature per ABI (token, StrRef, out ptr, out_len ptr).
+        let st = unsafe {
+            get(
+                token,
+                str_ref(name),
+                out.as_mut_ptr(),
+                core::ptr::addr_of_mut!(len),
+            )
+        };
+        if st.is_error() {
+            Err(st)
+        } else {
+            Ok(usize::try_from(len).unwrap_or(out.len()))
+        }
+    }
+
+    fn nvram_set(&self, token: u32, name: &str, value: &[u8]) -> Result<(), Status> {
+        let host = self.host_or_unsupported()?;
+        let table = host.nvram;
+        if table.is_null() {
+            return Err(Status::UNSUPPORTED);
+        }
+        // SAFETY: bootstrap-validated host table.
+        let table_ref = unsafe { &*table };
+        let Some(set) = table_ref.set else {
+            return Err(Status::UNSUPPORTED);
+        };
+        let slice = rilu_abi::SliceRef {
+            ptr: value.as_ptr(),
+            len: u64::try_from(value.len()).unwrap_or(u64::MAX),
+        };
+        // SAFETY: signature per ABI (token, StrRef, SliceRef) reads value for the call.
+        let st = unsafe { set(token, str_ref(name), slice) };
+        if st.is_error() { Err(st) } else { Ok(()) }
+    }
+
     fn file_read(&self, token: u32, path: &str, out: &mut [u8]) -> Result<usize, Status> {
         let host = self.host_or_unsupported()?;
         let table = host.files;
