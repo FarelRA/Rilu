@@ -70,20 +70,26 @@ reverts a byte, listens for a kext load, and refuses unload with a live patch.
 
 ### Work
 
-- [ ] `rilu-murky`: `KernelAlloc`, `KernelMemory`, `WriteProtect`, `CpuRendezvous`,
+- [x] `rilu-murky`: `KernelAlloc`, `KernelMemory`, `WriteProtect`, `CpuRendezvous`,
       `Lock`, `log`, `cpu`, `time`, `sync`, FFI declarations.
-- [ ] `rilu-hack`: `image` (kernel base, KASLR, Mach-O, symtab), `symbols`, `patch`
+- [x] `rilu-hack`: `image` (kernel base, KASLR, Mach-O, symtab), `symbols`, `patch`
       (bytes/pointer/jump-nop), `kext` (`_kmod`, `OSKext` listener), `boot` (args, phase A).
-- [ ] `rilu` entry, `kmod_info`, panic handler, allocator self-test, export list.
-- [ ] Phase B trigger (`hack::boot`): one-shot `thread_call` guarded by `PHASE_A_DONE` /
+- [x] `rilu` entry, `kmod_info`, panic handler, allocator self-test, export list.
+- [x] Phase B trigger (`hack::boot`): one-shot `thread_call` guarded by `PHASE_A_DONE` /
       `PHASE_B_STARTED` atomics (no console hook in v1); late-registered plugins still
       receive `on_user_ready` exactly once. Owner: `rilu-hack::boot`.
-- [ ] HDE64 port in `pristine` + differential tests vs iced-x86.
+- [x] HDE64 port in `pristine` + differential tests vs iced-x86.
 - [ ] VM rig: OpenCore injection, SSH harness, snapshot/rollback, log collection.
 - [ ] Integration test kext that applies and reverts a known-safe patch, loads/unloads a
       test kext, and reports via `IOLog`/sysctl.
 
 ### Exit criteria
+
+Status 2026-12-10: host/CI evidence complete (MockKernel pipeline tests, HDE64
+differential vs iced-x86, unsafe-isolation proof, `macos-26-intel` link+audit with
+`nextrel=30`). The VM criteria below are **not yet proven**: no self-hosted Intel
+DUT/QEMU rig is configured (`rilu-host vm status` reports unconfigured). Do not
+build M3 platform services on an unproven M1 VM boot.
 
 - Boots on macOS 26 Intel without panic.
 - Resolves a known symbol and verifies its bytes.
