@@ -1,0 +1,671 @@
+//! `cargo xtask <verb>` — the only supported build/release entry point.
+//!
+//! Verbs (M0): `build-kext`, `audit-kext`, `package`, `abi-check`,
+//! `new-plugin`, `fuzz-smoke`. The kext build always names the pinned
+//! nightly explicitly (`nightly-2026-12-06`) and the final link is Apple
+//! `ld64` on macOS only (ADR-0004): on Linux this tool builds the staticlib
+//! and, with `--preview`, an LLD shape preview that the audit rejects by
+//! design. It never produces a releasable kext off macOS.
+
+// Host tool.
+#![allow(clippy::print_stdout)]
+#![allow(clippy::print_stderr)]
+#![allow(clippy::unwrap_used)]
+#![allow(clippy::expect_used)]
+#![allow(clippy::panic)]
+#![allow(clippy::indexing_slicing)]
+#![allow(clippy::as_conversions)]
+#![allow(clippy::arithmetic_side_effects)]
+#![allow(clippy::pedantic)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+
+const NIGHTLY: &str = "nightly-2026-12-06";
+const HOST_VERSION: &str = "1.0.0";
+
+fn root() -> PathBuf {
+    // hosts/xtask -> workspace root
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("xtask manifest dir layout")
+        .to_path_buf()
+}
+
+fn run(cmd: &mut Command, what: &str) -> Result<(), String> {
+    println!("+ {}", format_cmd(cmd));
+    let status = cmd
+        .status()
+        .map_err(|e| format!("{what}: failed to spawn: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{what}: exited with {status}"))
+    }
+}
+
+fn output(cmd: &mut Command, what: &str) -> Result<String, String> {
+    let out = cmd
+        .output()
+        .map_err(|e| format!("{what}: failed to spawn: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "{what}: exited with {}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn format_cmd(cmd: &Command) -> String {
+    let mut s = cmd.get_program().to_string_lossy().into_owned();
+    for a in cmd.get_args() {
+        s.push(' ');
+        s.push_str(&a.to_string_lossy());
+    }
+    s
+}
+
+fn cargo() -> Command {
+    Command::new("cargo")
+}
+
+fn nightly_cargo() -> Command {
+    // Always the pinned nightly, never floating `nightly`.
+    let mut c = Command::new("rustup");
+    c.args(["run", NIGHTLY, "cargo"]);
+    c
+}
+
+fn host_tool(args: &[&str], what: &str) -> Result<String, String> {
+    let mut c = cargo();
+    c.args(["+1.100.1", "run", "-q", "-p", "rilu-host", "--"]);
+    c.args(args);
+    c.current_dir(root());
+    output(&mut c, what)
+}
+
+fn sha256_hex(data: &[u8]) -> Result<String, String> {
+    // Host-side only (reproducibility UUID + checksums): shell out to the
+    // platform tool instead of growing xtask a SHA-256 implementation.
+    for (prog, args) in [
+        ("sha256sum", vec![] as Vec<&str>),
+        ("shasum", vec!["-a", "256"]),
+    ] {
+        let mut c = Command::new(prog);
+        c.args(&args);
+        c.stdin(Stdio::piped());
+        c.stdout(Stdio::piped());
+        c.stderr(Stdio::null());
+        let spawned = c.spawn();
+        let mut child = match spawned {
+            Ok(c) => c,
+            Err(_) => continue,
+        };
+        use std::io::Write as _;
+        if child.stdin.take().map(|mut s| s.write_all(data).is_ok()) != Some(true) {
+            continue;
+        }
+        if let Ok(out) = child.wait_with_output()
+            && out.status.success()
+        {
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            if let Some(hex) = text.split_whitespace().next()
+                && hex.len() == 64
+            {
+                return Ok(hex.to_string());
+            }
+        }
+    }
+    Err("no sha256sum/shasum available".into())
+}
+
+fn git_commit() -> String {
+    let mut c = Command::new("git");
+    c.args(["rev-parse", "HEAD"]);
+    c.current_dir(root());
+    c.stderr(Stdio::null());
+    output(&mut c, "git rev-parse HEAD").unwrap_or_else(|_| "unknown".to_string())
+}
+
+fn deterministic_uuid() -> Result<String, String> {
+    // First 16 bytes of SHA-256("rilu" || version || commit) as hex
+    // (testing-and-ci §10). Rendered 8-4-4-4-12 for Apple ld's -uuid.
+    let material = format!("rilu{HOST_VERSION}{}", git_commit());
+    let hex = sha256_hex(material.as_bytes())?;
+    let h = &hex[..32];
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        &h[0..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..32]
+    ))
+}
+
+struct Opts {
+    flags: Vec<String>,
+    valued: std::collections::HashMap<String, String>,
+    positional: Vec<String>,
+}
+
+impl Opts {
+    fn has(&self, f: &str) -> bool {
+        self.flags.iter().any(|x| x == f)
+    }
+    fn get(&self, k: &str) -> Option<&str> {
+        self.valued.get(k).map(String::as_str)
+    }
+}
+
+fn parse_opts(args: &[String]) -> Opts {
+    let value_keys = [
+        "seconds", "id", "name", "kind", "out", "path", "dir", "profile",
+    ];
+    let mut flags = Vec::new();
+    let mut valued = std::collections::HashMap::new();
+    let mut positional = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if let Some(stripped) = a.strip_prefix("--") {
+            if let Some((k, v)) = stripped.split_once('=') {
+                valued.insert(k.to_string(), v.to_string());
+            } else if value_keys.contains(&stripped) {
+                if let Some(v) = args.get(i + 1) {
+                    valued.insert(stripped.to_string(), v.clone());
+                    i += 1;
+                }
+            } else {
+                flags.push(stripped.to_string());
+            }
+        } else {
+            positional.push(a.clone());
+        }
+        i += 1;
+    }
+    Opts {
+        flags,
+        valued,
+        positional,
+    }
+}
+
+fn main() -> ExitCode {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let code = real_main(&argv);
+    match code {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("xtask: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn real_main(argv: &[String]) -> Result<ExitCode, String> {
+    let Some(verb) = argv.first() else {
+        println!(
+            "usage: cargo xtask <build-kext|audit-kext|package|abi-check|new-plugin|fuzz-smoke> [options]"
+        );
+        return Ok(ExitCode::SUCCESS);
+    };
+    let opts = parse_opts(&argv[1..]);
+    match verb.as_str() {
+        "build-kext" => build_kext(&opts),
+        "audit-kext" => audit_kext(&opts),
+        "package" => package(&opts),
+        "abi-check" => abi_check(&opts),
+        "new-plugin" => new_plugin(&opts),
+        "fuzz-smoke" => fuzz_smoke(&opts),
+        other => Err(format!("unknown verb {other}")),
+    }
+}
+
+fn kext_env(cmd: &mut Command) {
+    cmd.env("RUST_TARGET_PATH", root().join("targets"));
+    cmd.env("RUSTFLAGS", "-Zunstable-options -Zstack-protector=strong");
+    cmd.env("SOURCE_DATE_EPOCH", "0");
+}
+
+fn build_staticlib(release: bool) -> Result<PathBuf, String> {
+    let mut c = nightly_cargo();
+    c.args(["build", "-p", "rilu", "--target", "x86_64-apple-kext"]);
+    if release {
+        c.arg("--release");
+    }
+    c.args([
+        "-Z",
+        "build-std=core,alloc,compiler_builtins",
+        "-Z",
+        "build-std-features=compiler-builtins-mem",
+    ]);
+    c.current_dir(root());
+    kext_env(&mut c);
+    run(&mut c, "kext staticlib build")?;
+    let profile = if release { "release" } else { "debug" };
+    Ok(root().join(format!("target/x86_64-apple-kext/{profile}/librilu.a")))
+}
+
+fn build_kext(opts: &Opts) -> Result<ExitCode, String> {
+    let release = !opts.has("debug");
+    let staticlib = build_staticlib(release)?;
+    if !staticlib.exists() {
+        return Err(format!("staticlib not found at {}", staticlib.display()));
+    }
+    println!(
+        "staticlib: {} ({} bytes)",
+        staticlib.display(),
+        std::fs::metadata(&staticlib).map(|m| m.len()).unwrap_or(0)
+    );
+
+    if cfg!(target_os = "macos") {
+        // Real link: Apple ld64 only (ADR-0004, experiment E1).
+        let bundle = root().join("dist/Rilu.kext/Contents/MacOS");
+        std::fs::create_dir_all(&bundle).map_err(|e| e.to_string())?;
+        let bin = bundle.join("Rilu");
+        let uuid = deterministic_uuid()?;
+        let mut ld = Command::new("xcrun");
+        ld.args([
+            "--sdk",
+            "macosx",
+            "ld",
+            "-arch",
+            "x86_64",
+            "-platform_version",
+            "macos",
+            "12.0",
+            "26.0",
+            "-kext",
+            "-all_load",
+            "-dead_strip",
+            "-undefined",
+            "dynamic_lookup",
+            "-u",
+            "_kmod_info",
+            "-u",
+            "_RILU_HOST_API_V1",
+            "-uuid",
+            &uuid,
+            "-o",
+        ]);
+        ld.arg(&bin);
+        ld.arg(&staticlib);
+        run(&mut ld, "Apple ld64 -kext link (E1)")?;
+
+        // Info.plist BEFORE signing (signing seals it).
+        let plist = root().join("dist/Rilu.kext/Contents/Info.plist");
+        host_tool(
+            &[
+                "plist",
+                "generate",
+                "--out",
+                plist.to_string_lossy().as_ref(),
+            ],
+            "plist generate",
+        )?;
+
+        let mut strip = Command::new("strip");
+        strip.args(["-S", "-x"]).arg(&bin);
+        // E10: prove strip preserves nextrel/symbols by re-auditing after.
+        run(&mut strip, "strip -S -x")?;
+        let _ = audit_kext(&Opts {
+            flags: vec!["release".to_string()],
+            valued: Default::default(),
+            positional: vec![bin.to_string_lossy().into_owned()],
+        })?;
+        println!(
+            "built {} (unsigned, pre-sign reproducible form)",
+            bin.display()
+        );
+        Ok(ExitCode::SUCCESS)
+    } else if opts.has("preview") {
+        // Linux shape preview ONLY: LLD emits MH_BUNDLE with no external
+        // relocations and the audit MUST reject it (that rejection is the
+        // point of the preview). Never upload this as a release artifact.
+        let outdir = root().join("dist/preview");
+        std::fs::create_dir_all(&outdir).map_err(|e| e.to_string())?;
+        let bin = outdir.join("Rilu");
+        let lld = [
+            "ld64.lld",
+            "/usr/lib/llvm-23/bin/ld64.lld",
+            "/usr/lib/llvm/bin/ld64.lld",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_absolute() && p.exists())
+        .unwrap_or_else(|| PathBuf::from("ld64.lld"));
+        let mut ld = Command::new(lld);
+        ld.args([
+            "-arch",
+            "x86_64",
+            "-platform_version",
+            "macos",
+            "12.0",
+            "26.0",
+            "-bundle",
+            "-no_fixup_chains",
+            "-no_pie",
+            "-all_load",
+            "-o",
+        ]);
+        ld.arg(&bin);
+        ld.arg(&staticlib);
+        ld.args(["-undefined", "dynamic_lookup"]);
+        run(&mut ld, "LLD preview link")?;
+        println!(
+            "PREVIEW ONLY (not a kext): {} — audit must reject it",
+            bin.display()
+        );
+        let audit_cmd = host_tool(
+            &[
+                "macho",
+                "audit",
+                "--kind",
+                "host",
+                "--allowlist",
+                "tests/fixtures/undefined.host.allow",
+                bin.to_string_lossy().as_ref(),
+            ],
+            "preview audit (expected to fail)",
+        );
+        match audit_cmd {
+            Err(_) => {
+                println!("preview rejected by audit as expected");
+                Ok(ExitCode::SUCCESS)
+            }
+            Ok(_) => Err("LLD preview PASSED the audit — the audit is broken".into()),
+        }
+    } else {
+        Err(
+            "the releasable kext link (Apple ld64 -kext) runs on macOS only; \
+             on this host use `cargo xtask build-kext --preview` for the \
+             (rejected-by-design) LLD shape preview, or run CI on macos-26-intel"
+                .to_string(),
+        )
+    }
+}
+
+fn first_party_graph_check() -> Result<(), String> {
+    // Kext graph must be first-party only (testing-and-ci §2.1/§9.4): any
+    // crates.io dependency reachable from `rilu` for the kext target fails.
+    let mut c = cargo();
+    c.args([
+        "tree",
+        "-p",
+        "rilu",
+        "--target",
+        "x86_64-apple-kext",
+        "--prefix",
+        "none",
+        "--format",
+        "{p}",
+    ]);
+    c.current_dir(root());
+    let out = output(&mut c, "cargo tree (kext graph)")?;
+    let first_party = [
+        "rilu",
+        "rilu-abi",
+        "rilu-pristine",
+        "rilu-murky",
+        "rilu-hack",
+    ];
+    for line in out.lines() {
+        let name = line.split_whitespace().next().unwrap_or("");
+        let name = name.split('@').next().unwrap_or(name);
+        if !name.is_empty() && !first_party.contains(&name) {
+            return Err(format!(
+                "kext graph contains non-first-party package {name}; \
+                 the kext graph is first-party only"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn audit_kext(opts: &Opts) -> Result<ExitCode, String> {
+    let kind = opts.get("kind").unwrap_or("host");
+    let path = opts.positional.first().cloned().unwrap_or_else(|| {
+        root()
+            .join("dist/Rilu.kext/Contents/MacOS/Rilu")
+            .to_string_lossy()
+            .into_owned()
+    });
+    if !Path::new(&path).exists() {
+        return Err(format!(
+            "no kext binary at {path}; run `cargo xtask build-kext` first"
+        ));
+    }
+    first_party_graph_check()?;
+    let allow = root().join(format!("tests/fixtures/undefined.{kind}.allow"));
+    let out = host_tool(
+        &[
+            "macho",
+            "audit",
+            "--kind",
+            kind,
+            "--instructions",
+            "--allowlist",
+            allow.to_string_lossy().as_ref(),
+            &path,
+        ],
+        "macho audit",
+    )?;
+    print!("{out}");
+    Ok(ExitCode::SUCCESS)
+}
+
+fn package(opts: &Opts) -> Result<ExitCode, String> {
+    let src = root().join("dist/Rilu.kext");
+    let binary = src.join("Contents/MacOS/Rilu");
+    if !binary.exists() {
+        return Err("no built kext at dist/Rilu.kext; run build-kext on macOS first".into());
+    }
+    let out_dir = opts
+        .get("out")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join("dist/package"));
+    let dest_bundle = out_dir.join("Rilu.kext");
+    std::fs::create_dir_all(dest_bundle.join("Contents/MacOS")).map_err(|e| e.to_string())?;
+    std::fs::copy(&binary, dest_bundle.join("Contents/MacOS/Rilu")).map_err(|e| e.to_string())?;
+    // Plist must exist BEFORE any signing step; package only assembles the
+    // unsigned bundle here (signing is a separate, gated release step).
+    let plist_src = src.join("Contents/Info.plist");
+    if plist_src.exists() {
+        std::fs::copy(&plist_src, dest_bundle.join("Contents/Info.plist"))
+            .map_err(|e| e.to_string())?;
+    } else {
+        let text = rilu_build::render_plist(&rilu_build::PlistMeta::default());
+        std::fs::write(dest_bundle.join("Contents/Info.plist"), text).map_err(|e| e.to_string())?;
+    }
+    std::fs::copy(
+        root().join("tests/fixtures/abi.json"),
+        out_dir.join("abi.json"),
+    )
+    .map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(&binary).map_err(|e| e.to_string())?;
+    let digest = sha256_hex(&bytes)?;
+    std::fs::write(
+        out_dir.join("SHA256SUMS"),
+        format!("{digest}  Rilu.kext/Contents/MacOS/Rilu\n"),
+    )
+    .map_err(|e| e.to_string())?;
+    if !opts.has("unsigned") {
+        println!("note: package is unsigned; signing is a gated release step");
+    }
+    println!("packaged {} (sha256 {digest})", dest_bundle.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn abi_check(_opts: &Opts) -> Result<ExitCode, String> {
+    let snapshot = root().join("tests/fixtures/abi.json");
+    let out = host_tool(
+        &[
+            "abi",
+            "check",
+            "--snapshot",
+            snapshot.to_string_lossy().as_ref(),
+        ],
+        "abi snapshot check",
+    )?;
+    print!("{out}");
+
+    // Independent C oracle: compile tests/abi-c/layout.c and diff against
+    // the Rust-side print. A mismatch is a release blocker (ADR-0010).
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
+    let tmp = root().join("target/abi-c-layout-oracle");
+    std::fs::create_dir_all(root().join("target")).map_err(|e| e.to_string())?;
+    let mut compile = Command::new(&cc);
+    compile
+        .args(["-O0"])
+        .arg(root().join("tests/abi-c/layout.c"))
+        .args(["-o"])
+        .arg(&tmp);
+    run(&mut compile, "compile C ABI oracle")?;
+    let mut run_c = Command::new(&tmp);
+    let c_out = output(&mut run_c, "run C ABI oracle")?;
+    let rust_out = host_tool(&["abi", "print"], "rust abi print")?;
+    if c_out.trim() == rust_out.trim() {
+        println!("C oracle and Rust layouts agree");
+        Ok(ExitCode::SUCCESS)
+    } else {
+        for (a, b) in c_out.lines().zip(rust_out.lines()) {
+            if a != b {
+                eprintln!("first ABI mismatch:\n  C:    {a}\n  Rust: {b}");
+                break;
+            }
+        }
+        Err("ABI layout mismatch between C oracle and Rust (see above)".into())
+    }
+}
+
+fn slugify(name: &str) -> String {
+    let mut out = String::new();
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').to_string()
+}
+
+fn new_plugin(opts: &Opts) -> Result<ExitCode, String> {
+    let id = opts
+        .get("id")
+        .ok_or("--id dev.rilu.plugin.<slug> is required")?;
+    let name = opts.get("name").ok_or("--name <Human Name> is required")?;
+    let slug = slugify(name);
+    if slug.is_empty() {
+        return Err("--name must contain at least one letter or digit".into());
+    }
+    let base = opts
+        .get("dir")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join("examples"));
+    let author = base.join(format!("rilu-plugin-{slug}"));
+    let glue = base.join(format!("rilu-plugin-{slug}-kext"));
+    if author.exists() || glue.exists() {
+        return Err(format!(
+            "refusing to overwrite existing plugin scaffold at {}",
+            author.display()
+        ));
+    }
+    let struct_name: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .chars()
+        .next()
+        .map(|first| {
+            let rest: String = name
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .skip(1)
+                .collect();
+            first.to_ascii_uppercase().to_string() + &rest
+        })
+        .unwrap_or_else(|| "Plugin".to_string());
+
+    std::fs::create_dir_all(author.join("src")).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(glue.join("src")).map_err(|e| e.to_string())?;
+
+    write_file(
+        &author.join("Cargo.toml"),
+        &format!(
+            "[package]\nname = \"rilu-plugin-{slug}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.100\"\nlicense = \"MIT OR Apache-2.0\"\ndescription = \"{name} Rilu plugin\"\n\n[lib]\ncrate-type = [\"rlib\"]\n\n[dependencies]\nrilu-plugin = {{ path = \"../../crates/rilu-plugin\" }}\n\n[build-dependencies]\nrilu-build = {{ path = \"../../hosts/rilu-build\" }}\n\n[lints]\nworkspace = true\n"
+        ),
+    )?;
+    write_file(
+        &author.join("src/lib.rs"),
+        &format!(
+            "//! {name} — a Rilu plugin (author crate).\n//!\n//! This crate is pristine safe Rust: `#![forbid(unsafe_code)]`, depends\n//! only on `rilu-plugin`. Entry code lives in the generated\n//! `rilu-plugin-{slug}-kext` glue crate; never add it here.\n\n#![no_std]\n#![forbid(unsafe_code)]\n#![deny(missing_docs)]\n\n/// {name} plugin state.\n#[derive(Debug, Default)]\npub struct {struct_name};\n\n/// Plugin identifier (`{id}`).\npub const PLUGIN_ID: &str = \"{id}\";\n"
+        ),
+    )?;
+    write_file(
+        &author.join("README.md"),
+        &format!("# {name}\n\nA Rilu plugin (`{id}`). Author crate — edit freely.\n"),
+    )?;
+    write_file(
+        &author.join("CHANGELOG.md"),
+        "# Changelog\n\n## [Unreleased]\n\n- Scaffold generated by `cargo xtask new-plugin`.\n",
+    )?;
+    write_file(
+        &glue.join("Cargo.toml"),
+        &format!(
+            "[package]\nname = \"rilu-plugin-{slug}-kext\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.100\"\nlicense = \"MIT OR Apache-2.0\"\npublish = false\n\n[lib]\ncrate-type = [\"staticlib\"]\n\n[dependencies]\nrilu-plugin-{slug} = {{ path = \"../rilu-plugin-{slug}\" }}\nrilu-plugin-sys = {{ path = \"../../crates/rilu-plugin-sys\" }}\n\n[lints]\nworkspace = true\n"
+        ),
+    )?;
+    write_file(
+        &glue.join("src/lib.rs"),
+        &format!(
+            "//! Generated glue crate — DO NOT EDIT. Regenerate with\n//! `cargo xtask new-plugin`.\n//!\n//! The whole file is one macro invocation (the macro lands with the M2\n//! SDK in `rilu-plugin-sys`):\n//!\n//! rilu_plugin_sys::export_kext! {{\n//!     plugin = rilu_plugin_{slug_dash}::{struct_name},\n//!     meta = rilu_plugin_{slug_dash}::PLUGIN_META,\n//! }}\n\n#![no_std]\n",
+            slug_dash = slug.replace('-', "_")
+        ),
+    )?;
+    println!("created author crate: {}", author.display());
+    println!("created glue crate:   {}", glue.display());
+    println!(
+        "next: implement your Plugin in {}, then build on macos-26-intel",
+        author.join("src/lib.rs").display()
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+fn write_file(path: &Path, content: &str) -> Result<(), String> {
+    std::fs::write(path, content).map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+fn fuzz_smoke(opts: &Opts) -> Result<ExitCode, String> {
+    let seconds = opts.get("seconds").unwrap_or("10");
+    // Pinned tool: cargo-fuzz 0.13.2 (never @latest).
+    let mut version_cmd = Command::new("cargo");
+    version_cmd.args(["fuzz", "--version"]);
+    let version = output(&mut version_cmd, "cargo fuzz --version");
+    match version {
+        Ok(v) => println!("cargo-fuzz: {}", v.trim()),
+        Err(e) => {
+            return Err(format!(
+                "{e}; install the pinned tool first: cargo install cargo-fuzz --version 0.13.2 --locked"
+            ));
+        }
+    }
+    let mut c2 = Command::new("rustup");
+    c2.args([
+        "run",
+        NIGHTLY,
+        "cargo",
+        "fuzz",
+        "run",
+        "macho_parse",
+        "--",
+        &format!("-max_total_time={seconds}"),
+    ]);
+    c2.current_dir(root().join("fuzz"));
+    run(&mut c2, "fuzz-smoke macho_parse")?;
+    Ok(ExitCode::SUCCESS)
+}

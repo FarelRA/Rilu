@@ -1,0 +1,17 @@
+[package]
+name = "rilu-abi"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Leaf C-layout ABI types for the Rilu plugin host API v1"
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+default = []
+
+[lints]
+workspace = true

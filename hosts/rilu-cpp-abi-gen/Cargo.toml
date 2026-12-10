@@ -1,0 +1,16 @@
+[package]
+name = "rilu-cpp-abi-gen"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Host-only generator for the IOKit C++ ABI manifest (Itanium names, vtable slots)"
+
+[[bin]]
+name = "rilu-cpp-abi-gen"
+path = "src/main.rs"
+
+[lints]
+workspace = true

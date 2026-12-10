@@ -1,0 +1,29 @@
+[package]
+name = "rilu-host"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Host-only Rilu tools: Mach-O audit, ABI snapshot/check, plist generation, simulator"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "rilu-host"
+path = "src/main.rs"
+
+[dependencies]
+rilu-abi = { path = "../../crates/rilu-abi" }
+rilu-build = { path = "../rilu-build" }
+iced-x86 = { version = "=1.22.0", default-features = false, features = ["std", "decoder", "instr_info"] }
+
+[dev-dependencies]
+
+[features]
+default = []
+
+[lints]
+workspace = true

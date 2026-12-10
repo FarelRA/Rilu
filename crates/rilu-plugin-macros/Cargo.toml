@@ -1,0 +1,15 @@
+[package]
+name = "rilu-plugin-macros"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The #[rilu_plugin] attribute: generates a safe PluginMeta only"
+
+[lib]
+proc-macro = true
+path = "src/lib.rs"
+
+[lints]
+workspace = true

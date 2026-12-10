@@ -4,13 +4,59 @@
 
 [workspace]
 resolver = "3"
-members = []
+members = [
+    "crates/rilu-abi",
+    "crates/rilu-pristine",
+    "crates/rilu-murky",
+    "crates/rilu-hack",
+    "crates/rilu",
+    "crates/rilu-plugin",
+    "crates/rilu-plugin-macros",
+    "crates/rilu-plugin-sys",
+    "hosts/xtask",
+    "hosts/rilu-host",
+    "hosts/rilu-build",
+    "hosts/rilu-cpp-abi-gen",
+]
 exclude = ["fuzz"]
 
 [workspace.package]
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/FarelRA/rilu"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+missing_debug_implementations = "warn"
+rust_2018_idioms = { level = "deny", priority = -1 }
+future_incompatible = { level = "deny", priority = -1 }
+non_ascii_idents = "deny"
+unreachable_pub = "warn"
+single_use_lifetimes = "warn"
+variant_size_differences = "warn"
+
+# Kernel crates inherit these denies; host-only tools (hosts/*) opt out with
+# documented crate-level allows (PLAN §18.1). Tests in kernel crates may allow
+# specific lints at module level.
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+as_conversions = "deny"
+integer_division = "deny"
+modulo_arithmetic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
 
 [profile.release]
 opt-level = "z"

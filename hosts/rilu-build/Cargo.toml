@@ -1,0 +1,18 @@
+[package]
+name = "rilu-build"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Host-only build helper: generates Info.plist from plugin metadata"
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+default = []
+
+[lints]
+workspace = true

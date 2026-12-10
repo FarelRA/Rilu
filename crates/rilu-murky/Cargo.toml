@@ -1,0 +1,19 @@
+[package]
+name = "rilu-murky"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The only unsafe library crate in Rilu: XNU FFI, allocator, locks, memory"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+
+[features]
+default = []
+
+[lints]
+workspace = true

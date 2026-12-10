@@ -1,0 +1,19 @@
+[package]
+name = "rilu-hack"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Safe XNU technique for Rilu: image/symbols, patch engine, kext listener, boot phases"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+
+[features]
+default = []
+
+[lints]
+workspace = true

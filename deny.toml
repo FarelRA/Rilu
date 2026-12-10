@@ -1,0 +1,36 @@
+# cargo-deny configuration.
+#
+# Two graphs are checked separately (PLAN §18.1, testing-and-ci §2.1):
+#   host graph:  cargo deny check                       (this file, warn on dupes)
+#   kext graph:  first-party only; enforced in CI by
+#                `cargo tree -p rilu --target x86_64-apple-kext` (see xtask
+#                `audit-kext --check-graph`) plus the Mach-O import allowlist.
+#                A host-only duplicate version must never fail the kext graph
+#                and vice versa, so `multiple-versions` is only `warn` here.
+
+[advisories]
+version = 2
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+deny = [{ name = "*", source = "git" }]
+wildcards = "deny"
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

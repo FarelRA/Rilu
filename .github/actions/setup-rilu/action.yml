@@ -1,0 +1,17 @@
+name: setup-rilu
+description: Install the pinned Rilu toolchains (stable 1.100.1 host, nightly-2026-12-06 kext)
+
+inputs:
+  toolchains:
+    description: "Space-separated rustup toolchain names to install"
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install pinned toolchains
+      shell: bash
+      run: |
+        rustup toolchain install ${{ inputs.toolchains }} --profile minimal --component rustfmt --component clippy || \
+        rustup toolchain install ${{ inputs.toolchains }}
+        rustup default 1.100.1
