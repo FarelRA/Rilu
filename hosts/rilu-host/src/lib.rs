@@ -22,5 +22,7 @@ pub mod abi;
 pub mod instr;
 /// Mach-O parser + structural kext audit.
 pub mod macho;
+/// Lilu → Rilu migration report.
+pub mod migrate;
 /// Host plugin simulator (mock memory + real journal semantics).
 pub mod sim;

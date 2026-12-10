@@ -325,3 +325,64 @@ fn enumerate_loaded_kexts_walks_kmod_list() {
     assert_eq!(loaded[0].load_tag, 5);
     assert_eq!(loaded[1].identifier.as_slice(), b"com.example.Other");
 }
+
+fn compat_descriptor(
+    abi: rilu_abi::AbiVersion,
+    identifier: &'static str,
+) -> rilu_abi::PluginDescriptorV1 {
+    rilu_abi::PluginDescriptorV1 {
+        size: 184,
+        abi,
+        flags: 0,
+        capabilities: rilu_abi::CAP_KERNEL_PATCH,
+        min_host: 0,
+        max_host: 0,
+        min_macos: 0,
+        max_macos: 0,
+        run_modes: 1,
+        identifier: rilu_abi::StrRef {
+            ptr: identifier.as_ptr(),
+            len: u64::try_from(identifier.len()).unwrap_or(u64::MAX),
+        },
+        name: rilu_abi::StrRef {
+            ptr: b"x".as_ptr(),
+            len: 1,
+        },
+        version: rilu_abi::StrRef {
+            ptr: b"1".as_ptr(),
+            len: 1,
+        },
+        dependencies: rilu_abi::SliceRef::EMPTY,
+        disable_args: rilu_abi::SliceRef::EMPTY,
+        callbacks: rilu_abi::PluginCallbacksV1 {
+            size: 56,
+            abi,
+            on_patcher_ready: None,
+            on_kext_loaded: None,
+            on_kext_unloaded: None,
+            on_user_ready: None,
+            on_process_exec: None,
+            on_stop: None,
+        },
+    }
+}
+
+#[test]
+fn registry_rejects_future_minor_and_major() {
+    let future_minor = compat_descriptor(
+        rilu_abi::AbiVersion { major: 1, minor: 1 },
+        "dev.rilu.plugin.futureminor",
+    );
+    assert_eq!(
+        rilu_hack::registry::register(future_minor).status,
+        Status::INCOMPATIBLE
+    );
+    let future_major = compat_descriptor(
+        rilu_abi::AbiVersion { major: 2, minor: 0 },
+        "dev.rilu.plugin.futuremajor",
+    );
+    assert_eq!(
+        rilu_hack::registry::register(future_major).status,
+        Status::INCOMPATIBLE
+    );
+}
