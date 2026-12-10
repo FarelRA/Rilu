@@ -4,10 +4,11 @@
 //! `rilu-plugin`. Entry code lives in the generated
 //! `rilu-plugin-example-kext` glue crate; never add it here.
 //!
-//! Behavior: on `on_patcher_ready`, resolve `_mh_execute_header`, read
-//! its first byte (the Mach-O magic `0xcf`), then NOP the first byte of
-//! `_test_target` if present — a benign, reversible demonstration. All
-//! failures are `Status` errors; the host reverts and quarantines.
+//! Behavior: on `on_patcher_ready`, resolve `_version`, flip its first
+//! byte via a declarative bytes patch (`PLUGIN-PATCHED`), and revert it
+//! in `on_user_ready` (`PLUGIN-REVERTED`) — a benign, reversible guest
+//! proof. All failures are `Status` errors; the host reverts and
+//! quarantines.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -41,14 +42,10 @@ impl Plugin for Example {
     }
 
     fn on_patcher_ready(&mut self, ctx: &mut Context<'_>) -> Result<()> {
-        ctx.log_info("PLUGIN-STEP-VERSION");
         let version_sym = ctx.symbol(&["_version"])?;
-        ctx.log_info("PLUGIN-STEP-RESOLVED");
         let mut expected = [0u8; 1];
         ctx.read(version_sym, 0, &mut expected)?;
-        ctx.log_info("PLUGIN-STEP-READ");
         let replacement = [expected.first().copied().unwrap_or(0).wrapping_add(1)];
-        ctx.log_info("PLUGIN-STEP-PATCH");
         ctx.patch(
             Patch::bytes(version_sym, 0, &expected, &replacement)
                 .description("example: guest patch proof on _version[0]"),

@@ -79,24 +79,37 @@ reverts a byte, listens for a kext load, and refuses unload with a live patch.
       `PHASE_B_STARTED` atomics (no console hook in v1); late-registered plugins still
       receive `on_user_ready` exactly once. Owner: `rilu-hack::boot`.
 - [x] HDE64 port in `pristine` + differential tests vs iced-x86.
-- [ ] VM rig: OpenCore injection, SSH harness, snapshot/rollback, log collection.
-- [ ] Integration test kext that applies and reverts a known-safe patch, loads/unloads a
-      test kext, and reports via `IOLog`/sysctl.
+- [x] VM rig: LongQT pinned OpenCore ISO injected via mtools (`tests/vm/inject.sh`),
+      Tahoe recovery ISO built by macrecovery (`tests/vm/build-recovery-iso.sh`), QEMU/KVM
+      boot with COM1 serial markers + framebuffer OCR assertions (`tests/vm/manual-test.sh`,
+      `.github/workflows/vm-manual.yml`). No SSH/snapshot harness (serial markers are the
+      evidence channel).
+- [x] Integration test kext that applies and reverts a known-safe patch: the example plugin
+      patches `_version[0]` in `on_patcher_ready` and reverts in `on_user_ready`
+      (`PLUGIN-PATCHED` / `PLUGIN-REVERTED` guest markers). Load/unload of a *test kext*
+      with UUID delivery remains unproven in the guest (see exit criteria).
 
 ### Exit criteria
 
 Status 2026-12-10: host/CI evidence complete (MockKernel pipeline tests, HDE64
 differential vs iced-x86, unsafe-isolation proof, `macos-26-intel` link+audit with
-`nextrel=30`). The VM criteria below are **not yet proven**: no self-hosted Intel
-DUT/QEMU rig is configured (`rilu-host vm status` reports unconfigured). Do not
-build M3 platform services on an unproven M1 VM boot.
+`nextrel=30`). VM evidence (Tahoe recovery, QEMU/KVM on GitHub Actions,
+`vm-manual.yml`): Phase A finds the kernel-collection header by scan, reparses the
+inner kernel at `__TEXT_EXEC` (outer `LC_SYMTAB` is booter-stripped), loads 23,790
+defined symbols, and resolves+reads `_panic`/`_version`/`_IOLog`
+(`RILU-SYMBOL-OK`). The example plugin registers against `_RILU_HOST_API_V1`,
+patches `_version[0]` (`PLUGIN-PATCHED`), and reverts on user-ready
+(`PLUGIN-REVERTED`); the guest survives. Two criteria remain host-tested only.
 
-- Boots on macOS 26 Intel without panic.
-- Resolves a known symbol and verifies its bytes.
-- Applies and reverts a byte patch; the kernel survives.
-- Receives a kext load event with the correct UUID.
-- `kmod_stop` returns failure while a patch is live; success after revert.
-- No `unsafe` outside `murky` (CI proof).
+- [x] Boots on macOS 26 Intel without panic. (VM-proven, Tahoe recovery.)
+- [x] Resolves a known symbol and verifies its bytes. (VM-proven: `RILU-SYMBOL-OK`.)
+- [x] Applies and reverts a byte patch; the kernel survives. (VM-proven:
+      `PLUGIN-PATCHED` → `PLUGIN-REVERTED` on `_version[0]`.)
+- [ ] Receives a kext load event with the correct UUID. (Host-tested only; no guest
+      dependency-delivery proof yet.)
+- [ ] `kmod_stop` returns failure while a patch is live; success after revert.
+      (Host-tested only; no guest unload proof yet.)
+- [x] No `unsafe` outside `murky` (CI proof).
 
 ### Risks retired
 

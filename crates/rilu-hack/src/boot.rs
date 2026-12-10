@@ -64,8 +64,6 @@ pub fn phasea_limit() -> u8 {
 /// `rilu.off`) propagate; the caller maps them to `KERN_FAILURE` —
 /// except `DISABLED`, which loads inert by design.
 #[allow(clippy::too_many_lines)] // single Phase A sequence; markers aid bring-up
-#[allow(clippy::integer_division)] // debug decimal dump only
-#[allow(clippy::modulo_arithmetic)]
 pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     rilu_murky::serial_write(b"RILU-PHASEA-ENTRY\n");
     rilu_murky::log_str(1, "rilu: phase A starting");
@@ -116,41 +114,10 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     };
     if kmod_candidate != 0 {
         base = kmod_candidate;
-        let mut hexbuf = *b"RILU-CAND=0x0000000000000000\n";
-        let mut v = base;
-        for i in (0..16).rev() {
-            let digit = u8::try_from(v & 0xf).unwrap_or(0);
-            let ch = if digit < 10 {
-                b'0'.checked_add(digit).unwrap_or(b'0')
-            } else {
-                b'a'.checked_add(digit.wrapping_sub(10)).unwrap_or(b'a')
-            };
-            if let Some(idx) = 11usize.checked_add(i)
-                && let Some(slot) = hexbuf.get_mut(idx)
-            {
-                *slot = ch;
-            }
-            v >>= 4;
-        }
-        rilu_murky::serial_write(&hexbuf);
     }
     rilu_murky::serial_write(b"RILU-KMODCAND-OK\n");
     rilu_murky::log_str(2, "rilu: phase A parsing kernel image");
-    let mut img = match image::parse_image(&mem, base) {
-        Ok(img) => img,
-        Err(e) => {
-            let digit = u8::try_from(e.raw() & 0xf).unwrap_or(0);
-            let ch = if digit < 10 {
-                b'0'.checked_add(digit).unwrap_or(b'0')
-            } else {
-                b'a'.checked_add(digit.wrapping_sub(10)).unwrap_or(b'a')
-            };
-            rilu_murky::serial_write(b"RILU-PARSE-ERR=");
-            rilu_murky::serial_write(&[ch]);
-            rilu_murky::serial_write(b"\n");
-            return Err(e);
-        }
-    };
+    let mut img = image::parse_image(&mem, base)?;
     rilu_murky::log_str(2, "rilu: phase A image parsed");
     rilu_murky::serial_write(b"RILU-IMAGE-OK\n");
     // Kernel collection: outer MH_FILESET header has a stripped symtab;
@@ -181,33 +148,6 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
         }
         v
     };
-    if let Some(loc) = &img.symtab {
-        // Debug: dump LC_SYMTAB fields (symoff/nsyms/stroff/strsize as hex16).
-        let fields: [(&[u8], u64); 4] = [
-            (b"RILU-SYM-OFF=", loc.symoff),
-            (b"RILU-SYM-N=", loc.nsyms),
-            (b"RILU-STR-OFF=", loc.stroff),
-            (b"RILU-STR-SZ=", loc.strsize),
-        ];
-        for (label, value) in fields {
-            let mut hexbuf = *b"0000000000000000\n";
-            let mut v = value;
-            for i in (0..16).rev() {
-                let digit = u8::try_from(v & 0xf).unwrap_or(0);
-                let ch = if digit < 10 {
-                    b'0'.checked_add(digit).unwrap_or(b'0')
-                } else {
-                    b'a'.checked_add(digit.wrapping_sub(10)).unwrap_or(b'a')
-                };
-                if let Some(slot) = hexbuf.get_mut(i) {
-                    *slot = ch;
-                }
-                v >>= 4;
-            }
-            rilu_murky::serial_write(label);
-            rilu_murky::serial_write(&hexbuf);
-        }
-    }
     rilu_murky::log_str(2, "rilu: phase A loading symbols");
     let table = match img.symtab {
         Some(loc) => symbols::SymbolTable::load(&mem, &img, &loc, &kinds, 1)?,
@@ -219,35 +159,6 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     };
     rilu_murky::log_str(2, "rilu: phase A symbols loaded");
     rilu_murky::serial_write(b"RILU-SYMBOLS-OK\n");
-    // Debug: symtab shape (count + first defined names) for resolve failures.
-    {
-        let mut shown = 0u32;
-        for entry in &table.entries {
-            if shown >= 3 {
-                break;
-            }
-            if entry.sect != 0 {
-                rilu_murky::serial_write(b"RILU-SYMNAME=");
-                rilu_murky::serial_write(&entry.name);
-                rilu_murky::serial_write(b"\n");
-                shown = shown.saturating_add(1);
-            }
-        }
-        let mut count = [0u8; 16];
-        let mut v = u64::try_from(table.entries.len()).unwrap_or(0);
-        let mut pos = 16usize;
-        while pos > 0 {
-            pos = pos.saturating_sub(1);
-            let digit = u8::try_from(v % 10).unwrap_or(0);
-            if let Some(slot) = count.get_mut(pos) {
-                *slot = b'0'.checked_add(digit).unwrap_or(b'0');
-            }
-            v /= 10;
-        }
-        rilu_murky::serial_write(b"RILU-SYMCOUNT=");
-        rilu_murky::serial_write(&count);
-        rilu_murky::serial_write(b"\n");
-    }
     // Self-check: resolve a known kernel symbol and read its first byte.
     match table.resolve(&img, &["_panic", "_version", "_IOLog"]) {
         Ok(sym) => {
