@@ -39,10 +39,12 @@ path = sys.argv[1]
 with open(path, "rb") as f:
     cfg = plistlib.load(f)
 add = cfg.setdefault("Kernel", {}).setdefault("Add", [])
+import os
+mode = os.environ.get("RILU_MODE", "inject")
 for e in add:
-    if e.get("BundlePath") == "Lilu.kext":
+    if e.get("BundlePath") == "Lilu.kext" and mode != "keep-lilu":
         e["Enabled"] = False
-if not any(e.get("BundlePath") == "Rilu.kext" for e in add):
+if mode != "config-only" and not any(e.get("BundlePath") == "Rilu.kext" for e in add):
     add.append({
         "Arch": "x86_64",
         "BundlePath": "Rilu.kext",
