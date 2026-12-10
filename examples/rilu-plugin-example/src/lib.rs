@@ -154,23 +154,27 @@ impl Plugin for Example {
         // EFI guest proof (M3/E6): BootOrder exists on OVMF (global GUID
         // namespace); a missing name must map EFI_NOT_FOUND -> NOT_FOUND.
         let mut efibuf = [0u8; 64];
-        // Discovery (temporary): which global-GUID variables exist here?
-        for (var, marker) in [
-            ("BootOrder", "PLUGIN-EFIDISC-D0"),
-            ("BootCurrent", "PLUGIN-EFIDISC-D1"),
-            ("ConOut", "PLUGIN-EFIDISC-D2"),
-            ("Timeout", "PLUGIN-EFIDISC-D3"),
-            ("Boot0000", "PLUGIN-EFIDISC-D4"),
-        ] {
+        // Positive: ConOut/Timeout are global-namespace variables the
+        // OVMF store carries even with no boot entries (fresh-store
+        // BootOrder is absent; guest discovery evidence).
+        let mut efi_found = false;
+        for var in ["ConOut", "Timeout", "BootOrder"] {
             match ctx.efi_variable(var, &mut efibuf) {
-                Ok(_) | Err(Status::INVALID_ARGUMENT) => ctx.log_info(marker),
+                Ok(_) => {
+                    ctx.log_info("PLUGIN-EFI-OK");
+                    efi_found = true;
+                    break;
+                }
+                Err(Status::INVALID_ARGUMENT) => {
+                    ctx.log_info("PLUGIN-EFI-BIG");
+                    efi_found = true;
+                    break;
+                }
                 Err(_) => {}
             }
         }
-        match ctx.efi_variable("BootOrder", &mut efibuf) {
-            Ok(_) => ctx.log_info("PLUGIN-EFI-OK"),
-            Err(Status::INVALID_ARGUMENT) => ctx.log_info("PLUGIN-EFI-BIG"),
-            Err(_) => ctx.log_info("PLUGIN-EFI-MISS"),
+        if !efi_found {
+            ctx.log_info("PLUGIN-EFI-MISS");
         }
         match ctx.efi_variable("RiluMissingVar9f3a", &mut efibuf) {
             Err(Status::NOT_FOUND) => ctx.log_info("PLUGIN-EFI-MISSING"),
