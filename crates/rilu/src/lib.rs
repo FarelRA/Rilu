@@ -680,7 +680,11 @@ const RILU_ABI_VERSION_CONST: AbiVersion = AbiVersion {
 /// The single host symbol plugins import (`_RILU_HOST_API_V1`), read-only.
 #[used]
 #[unsafe(no_mangle)]
-#[unsafe(link_section = "__DATA_CONST,__const")]
+// NOTE: __DATA (not __DATA_CONST) to match the segment shape real
+// Lilu ships (TEXT/DATA/LINKEDIT); kxld handled DATA_CONST poorly in
+// VM testing (reset during collection load). Immutability is by
+// convention: nothing writes through this table after init.
+#[unsafe(link_section = "__DATA,__data")]
 pub static RILU_HOST_API_V1: SyncHostApi = SyncHostApi(HostApiV1 {
     size: 144, // asserted == size_of::<HostApiV1>() in rilu-abi
     abi: RILU_ABI_VERSION_CONST,
