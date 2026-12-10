@@ -129,14 +129,36 @@ pub fn parse_image<M: MemoryAccess>(mem: &M, base: u64) -> Result<ImageInfo, Sta
     }
     let magic = read_u32(mem, base)?;
     rilu_murky::serial_write(b"RILU-PARSE-MAGIC-OK\n");
+    {
+        let mut hexbuf = *b"RILU-MAGIC=0x00000000";
+        let mut v = u64::from(magic);
+        for i in (0..8).rev() {
+            let digit = u8::try_from(v & 0xf).unwrap_or(0);
+            let ch = if digit < 10 {
+                b'0'.checked_add(digit).unwrap_or(b'0')
+            } else {
+                b'a'.checked_add(digit.wrapping_sub(10)).unwrap_or(b'a')
+            };
+            if let Some(idx) = 12usize.checked_add(i)
+                && let Some(slot) = hexbuf.get_mut(idx)
+            {
+                *slot = ch;
+            }
+            v >>= 4;
+        }
+        rilu_murky::serial_write(&hexbuf);
+        rilu_murky::serial_write(b"\n");
+    }
     if magic != MH_MAGIC_64 {
         return Err(Status::NOT_FOUND);
     }
     let cputype = read_u32(mem, base.checked_add(4).ok_or(Status::INVALID_ARGUMENT)?)?;
+    rilu_murky::serial_write(b"RILU-PARSE-CPU-OK\n");
     if cputype != CPU_TYPE_X86_64 {
         return Err(Status::NOT_FOUND);
     }
     let ncmds = read_u32(mem, base.checked_add(16).ok_or(Status::INVALID_ARGUMENT)?)?;
+    rilu_murky::serial_write(b"RILU-PARSE-NCMDS-OK\n");
     let sizeofcmds = read_u32(mem, base.checked_add(20).ok_or(Status::INVALID_ARGUMENT)?)?;
     if ncmds > MAX_CMDS || u64::from(sizeofcmds) > MAX_CMDS_BYTES {
         return Err(Status::INVALID_ARGUMENT);
