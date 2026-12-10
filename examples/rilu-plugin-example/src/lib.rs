@@ -154,6 +154,19 @@ impl Plugin for Example {
         // EFI guest proof (M3/E6): BootOrder exists on OVMF (global GUID
         // namespace); a missing name must map EFI_NOT_FOUND -> NOT_FOUND.
         let mut efibuf = [0u8; 64];
+        // Discovery (temporary): which global-GUID variables exist here?
+        for (var, marker) in [
+            ("BootOrder", "PLUGIN-EFIDISC-D0"),
+            ("BootCurrent", "PLUGIN-EFIDISC-D1"),
+            ("ConOut", "PLUGIN-EFIDISC-D2"),
+            ("Timeout", "PLUGIN-EFIDISC-D3"),
+            ("Boot0000", "PLUGIN-EFIDISC-D4"),
+        ] {
+            match ctx.efi_variable(var, &mut efibuf) {
+                Ok(_) | Err(Status::INVALID_ARGUMENT) => ctx.log_info(marker),
+                Err(_) => {}
+            }
+        }
         match ctx.efi_variable("BootOrder", &mut efibuf) {
             Ok(_) => ctx.log_info("PLUGIN-EFI-OK"),
             Err(Status::INVALID_ARGUMENT) => ctx.log_info("PLUGIN-EFI-BIG"),
