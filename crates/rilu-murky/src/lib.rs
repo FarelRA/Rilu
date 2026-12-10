@@ -1145,6 +1145,7 @@ pub fn serial_write(bytes: &[u8]) {
 /// Caller contract: `addr` must be a mapped, readable kernel address.
 /// (Safe wrapper by murky-boundary convention; see `validated_slice`.)
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
+#[must_use]
 pub fn read_qword(addr: u64) -> u64 {
     #[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
     {
