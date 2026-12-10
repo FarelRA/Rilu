@@ -764,7 +764,9 @@ unsafe extern "C" fn kmod_start(_ki: *mut KmodInfo, _data: *mut c_void) -> i32 {
         }
     }
     rilu_murky::serial_write(b"RILU-AFTER-IOLOG\n");
-    if self_test_alloc().is_none() {
+    let selftest_ok = self_test_alloc().is_some();
+    rilu_murky::serial_write(b"RILU-AFTER-SELFTEST\n");
+    if !selftest_ok {
         // SAFETY: IOLog with a string literal is always valid.
         unsafe {
             IOLog(c"rilu: WARN allocator self-test OOM, continuing degraded\n".as_ptr());
