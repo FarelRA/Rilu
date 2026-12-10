@@ -170,6 +170,34 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
         }
         v
     };
+    if let Some(loc) = &img.symtab {
+        // Debug: dump LC_SYMTAB fields (symoff/nsyms/stroff/strsize as hex16).
+        for (label, value) in [
+            (b"RILU-SYM-OFF=", loc.symoff),
+            (b"RILU-SYM-N=", loc.nsyms),
+            (b"RILU-STR-OFF=", loc.stroff),
+            (b"RILU-STR-SZ=", loc.strsize),
+        ] {
+            let mut hexbuf = *b"0000000000000000\n";
+            let mut v = value;
+            for i in (0..16).rev() {
+                let digit = u8::try_from(v & 0xf).unwrap_or(0);
+                let ch = if digit < 10 {
+                    b'0'.checked_add(digit).unwrap_or(b'0')
+                } else {
+                    b'a'.checked_add(digit.wrapping_sub(10)).unwrap_or(b'a')
+                };
+                if let Some(idx) = i
+                    && let Some(slot) = hexbuf.get_mut(idx)
+                {
+                    *slot = ch;
+                }
+                v >>= 4;
+            }
+            rilu_murky::serial_write(label);
+            rilu_murky::serial_write(&hexbuf);
+        }
+    }
     rilu_murky::log_str(2, "rilu: phase A loading symbols");
     let table = match img.symtab {
         Some(loc) => symbols::SymbolTable::load(&mem, &img, &loc, &kinds, 1)?,
