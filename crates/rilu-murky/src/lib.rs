@@ -1141,7 +1141,6 @@ pub fn serial_write(bytes: &[u8]) {
 
 /// Volatile 8-byte read at a raw kernel address (VM diagnostics).
 /// Returns 0 on the host-mock / non-x86_64 builds.
-///
 
 /// Runtime address of the kernel's `IOLog` (GOT-loaded, slide-applied).
 /// Used to locate the kernel header by downward scan (see `hack::boot`).
