@@ -247,8 +247,13 @@ impl SysBackend {
 }
 
 fn str_ref(s: &str) -> StrRef {
+    // ABI shape: null pointer iff empty (shape_valid enforces it).
     StrRef {
-        ptr: s.as_ptr(),
+        ptr: if s.is_empty() {
+            core::ptr::null()
+        } else {
+            s.as_ptr()
+        },
         len: u64::try_from(s.len()).unwrap_or(u64::MAX),
     }
 }
