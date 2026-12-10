@@ -302,17 +302,10 @@ fn build_kext(opts: &Opts) -> Result<ExitCode, String> {
         // files and link those directly instead of the archive.
         let objdir = root().join("dist/objects");
         std::fs::create_dir_all(&objdir).map_err(|e| e.to_string())?;
-        // BSD ar cannot read the GNU-style index; llvm-ar (from the pinned
-        // nightly's llvm-tools component) can.
-        let mut ar = Command::new("rustup");
-        ar.args(["run", NIGHTLY, "llvm-ar", "x"])
-            .arg(&staticlib)
-            .current_dir(&objdir);
-        if run(&mut ar, "extract staticlib objects via llvm-ar (E1)").is_err() {
-            let mut ar = Command::new("ar");
-            ar.arg("x").arg(&staticlib).current_dir(&objdir);
-            run(&mut ar, "extract staticlib objects via ar (E1)")?;
-        }
+        // BSD ar and Apple ld64 both reject Rust's GNU-style archive index
+        // (E1). Extract members ourselves: parse the ar container, skip the
+        // `/` symbol index and `//` string table, write regular members.
+        extract_ar_members(&staticlib, &objdir)?;
         let mut objects: Vec<PathBuf> = std::fs::read_dir(&objdir)
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
@@ -419,6 +412,69 @@ fn build_kext(opts: &Opts) -> Result<ExitCode, String> {
                 .to_string(),
         )
     }
+}
+
+/// Extract regular members of a GNU-style `ar` archive into `outdir`.
+/// Skips the `/` symbol-index and `//` long-name string-table members.
+/// Member names are reduced to their file name before writing.
+fn extract_ar_members(archive: &Path, outdir: &Path) -> Result<(), String> {
+    let data = std::fs::read(archive).map_err(|e| format!("read {}: {e}", archive.display()))?;
+    if !data.starts_with(b"!<arch>\n") {
+        return Err(format!("{} is not an ar archive", archive.display()));
+    }
+    let mut string_table: Vec<u8> = Vec::new();
+    let mut off = 8usize;
+    while off + 60 <= data.len() {
+        let header = &data[off..off + 60];
+        let name_field = String::from_utf8_lossy(&header[0..16]).into_owned();
+        let size_text = String::from_utf8_lossy(&header[48..58]).into_owned();
+        let Ok(size) = size_text.trim().parse::<usize>() else {
+            return Err("corrupt ar member size".into());
+        };
+        let start = off + 60;
+        let Some(end) = start.checked_add(size) else {
+            return Err("ar member size overflow".into());
+        };
+        let body = data
+            .get(start..end)
+            .ok_or_else(|| "ar member extends past end of archive".to_string())?;
+        let trimmed = name_field.trim_end();
+        if trimmed == "//" {
+            string_table = body.to_vec();
+        } else if trimmed == "/" {
+            // Symbol index: skip (this is the member Apple ld64 rejects).
+        } else {
+            let long_name: Option<String> = if let Some(idx) = trimmed.strip_prefix('/') {
+                idx.parse::<usize>().ok().and_then(|at| {
+                    let slice = string_table.get(at..)?;
+                    let stop = slice
+                        .iter()
+                        .position(|&b| b == b'\n')
+                        .unwrap_or(slice.len());
+                    Some(
+                        String::from_utf8_lossy(&slice[..stop])
+                            .trim_end_matches('/')
+                            .to_string(),
+                    )
+                })
+            } else {
+                Some(trimmed.trim_end_matches('/').to_string())
+            };
+            let Some(name) = long_name else {
+                return Err("ar long-name offset out of bounds".into());
+            };
+            let file_name = Path::new(&name)
+                .file_name()
+                .ok_or_else(|| format!("bad ar member name {name:?}"))?
+                .to_string_lossy()
+                .into_owned();
+            std::fs::write(outdir.join(&file_name), body)
+                .map_err(|e| format!("write {}: {e}", outdir.join(&file_name).display()))?;
+        }
+        // Members are 2-byte aligned.
+        off = end + (size % 2);
+    }
+    Ok(())
 }
 
 fn first_party_graph_check() -> Result<(), String> {
