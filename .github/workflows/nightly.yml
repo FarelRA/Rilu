@@ -47,7 +47,7 @@ jobs:
       # TODO(pin): pin cargo-kani to an exact version once the nightly
       # toolchain pairing is verified on a real run; currently locked-latest.
       - name: Install cargo-kani
-        run: cargo install --locked cargo-kani
+        run: cargo install --locked kani
       - run: cargo +nightly-2026-12-06 kani -p rilu-pristine --harness journal_no_double_free
       - run: cargo +nightly-2026-12-06 kani -p rilu-pristine --harness hde64_length_bound
       - run: cargo +nightly-2026-12-06 kani -p rilu-abi --harness descriptor_validation_no_panic
