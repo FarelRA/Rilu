@@ -7,6 +7,7 @@ use rilu_plugin::prelude::*;
 
 /// Dummy plugin exercising empty-min-version deps.
 #[derive(Debug, Default)]
+#[allow(dead_code)] // field only keeps the struct non-unit for lints
 pub struct Dummy {
     ready: bool,
 }
