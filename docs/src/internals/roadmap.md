@@ -105,8 +105,13 @@ patches `_version[0]` (`PLUGIN-PATCHED`), and reverts on user-ready
 - [x] Resolves a known symbol and verifies its bytes. (VM-proven: `RILU-SYMBOL-OK`.)
 - [x] Applies and reverts a byte patch; the kernel survives. (VM-proven:
       `PLUGIN-PATCHED` → `PLUGIN-REVERTED` on `_version[0]`.)
-- [ ] Receives a kext load event with the correct UUID. (Host-tested only; no guest
-      dependency-delivery proof yet.)
+- [x] Receives a kext load event with the correct UUID. (VM-proven 2026-12-10:
+      example plugin's declared deps `AppleACPIPlatform` / `IOPCIFamily` / `apfs`
+      delivered at registration with parsed nonzero `LC_UUID`s; a 2 s `_kmod`
+      polling listener then runs post-Phase-B with no duplicate deliveries.
+      Caveat: all three deps were already loaded at registration, so a *live*
+      post-registration load event is host-tested (diff + notify unit tests)
+      but not yet guest-exercised.)
 - [ ] `kmod_stop` returns failure while a patch is live; success after revert.
       (Host-tested only; no guest unload proof yet.)
 - [x] No `unsafe` outside `murky` (CI proof).
