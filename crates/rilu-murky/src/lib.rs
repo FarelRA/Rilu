@@ -1226,8 +1226,7 @@ impl rilu_pristine::services::FileBackend for MurkyFileBackend {
             let mut vp: *mut c_void = core::ptr::null_mut();
             // SAFETY: cpath is NUL-terminated stack storage for the call;
             // vp receives a looked-up vnode (iocount) or stays null.
-            let err =
-                unsafe { vnode_lookup(cpath.as_ptr().cast::<c_char>(), 0, &raw mut vp, ctx) };
+            let err = unsafe { vnode_lookup(cpath.as_ptr().cast::<c_char>(), 0, &raw mut vp, ctx) };
             if err != 0 || vp.is_null() {
                 // SAFETY: ctx from vfs_context_create above; released once.
                 unsafe { vfs_context_rele(ctx) };
