@@ -44,11 +44,10 @@ jobs:
       - uses: ./.github/actions/setup-rilu
         with:
           toolchains: "nightly-2026-12-06"
-      # kani-verifier 0.54 pins a 2024 toolchain that cannot parse
-      # edition 2024 (verified by dispatch); use latest locked until a
-      # pinned version supports our nightly, then pin it here.
-      - name: Install Kani (latest locked; pin after toolchain verification)
-        run: cargo install --locked kani-verifier
+      # Pinned from dispatch evidence (2026-12-10): 0.54.0 bundles a 2024
+      # toolchain that cannot parse edition2024; 0.68.0 (nightly-2026-08-21) does.
+      - name: Install Kani (pinned kani-verifier 0.68.0)
+        run: cargo install --locked kani-verifier --version 0.68.0
       - run: cargo +nightly-2026-12-06 kani -p rilu-abi --harness descriptor_validation_no_panic
       # Pristine proofs use allocator_api (Vec::new_in), which Kani's
       # bundled toolchain rejects as unstable (dispatch evidence
