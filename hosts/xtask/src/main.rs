@@ -493,6 +493,8 @@ fn first_party_graph_check() -> Result<(), String> {
         "{p}",
     ]);
     c.current_dir(root());
+    // The custom JSON target is only findable via RUST_TARGET_PATH.
+    c.env("RUST_TARGET_PATH", root().join("targets"));
     let out = output(&mut c, "cargo tree (kext graph)")?;
     let first_party = [
         "rilu",
