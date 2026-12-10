@@ -15,9 +15,11 @@
 
 use rilu_plugin::prelude::*;
 
-/// Example plugin state (stateless demo).
+/// Example plugin state.
 #[derive(Debug, Default)]
-pub struct Example;
+pub struct Example {
+    patched: bool,
+}
 
 #[rilu_plugin(
     id = "dev.rilu.plugin.example",
@@ -35,25 +37,32 @@ pub struct Example;
 )]
 impl Plugin for Example {
     fn init(_ctx: &Context<'_>) -> Result<Self> {
-        Ok(Self)
+        Ok(Self::default())
     }
 
     fn on_patcher_ready(&mut self, ctx: &mut Context<'_>) -> Result<()> {
-        // Optional probe: _mh_execute_header may be absent from the
-        // stripped inner-kernel symtab; never fail the callback for it.
-        if let Ok(header) = ctx.symbol(&["_mh_execute_header"]) {
-            if let Ok(magic) = ctx.read_u8(header, 0) {
-                let _ = magic;
-                ctx.log_info("example: kernel header magic byte present");
-            }
-        }
-        if let Ok(target) = ctx.symbol(&["_test_target"]) {
-            let mut expected = [0u8; 1];
-            ctx.read(target, 0, &mut expected)?;
-            ctx.patch(
-                Patch::nop(target, 0, &expected)
-                    .description("example: nop first byte of _test_target"),
-            )?;
+        ctx.log_info("PLUGIN-STEP-VERSION");
+        let version_sym = ctx.symbol(&["_version"])?;
+        ctx.log_info("PLUGIN-STEP-RESOLVED");
+        let mut expected = [0u8; 1];
+        ctx.read(version_sym, 0, &mut expected)?;
+        ctx.log_info("PLUGIN-STEP-READ");
+        let replacement = [expected.first().copied().unwrap_or(0).wrapping_add(1)];
+        ctx.log_info("PLUGIN-STEP-PATCH");
+        ctx.patch(
+            Patch::bytes(version_sym, 0, &expected, &replacement)
+                .description("example: guest patch proof on _version[0]"),
+        )?;
+        self.patched = true;
+        ctx.log_info("PLUGIN-PATCHED");
+        Ok(())
+    }
+
+    fn on_user_ready(&mut self, ctx: &mut Context<'_>) -> Result<()> {
+        if self.patched {
+            ctx.revert_all()?;
+            self.patched = false;
+            ctx.log_info("PLUGIN-REVERTED");
         }
         Ok(())
     }
