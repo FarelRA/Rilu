@@ -20,6 +20,10 @@ _thread_call_allocate
 _thread_call_setup
 _thread_call_enter
 _thread_call_free
+_thread_call_enter_delayed
+# ns -> absolute-time ticks for delayed scheduling: osfmk/kern/clock.c
+# (mach_timebase_info is a syscall trap, not kext-callable)
+_nanoseconds_to_absolutetime
 # CPU rendezvous for text patches: osfmk/x86_64/mp.c (experiment E3 gates availability at runtime)
 _mp_cpus_call
 _mp_ncpus
