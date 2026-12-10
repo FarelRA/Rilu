@@ -57,11 +57,14 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
         PHASE_A_DONE.store(true, Ordering::Release);
         return Err(Status::DISABLED);
     }
+    rilu_murky::log_str(2, "rilu: phase A boot args ok");
     let base = rilu_murky::kernel_header_addr();
     if base == 0 {
         return Err(Status::NOT_FOUND);
     }
+    rilu_murky::log_str(2, "rilu: phase A parsing kernel image");
     let img = image::parse_image(&mem, base)?;
+    rilu_murky::log_str(2, "rilu: phase A image parsed");
     let slide = img.slide;
     let kinds: alloc::vec::Vec<SymbolKind> = {
         let mut v = alloc::vec::Vec::new();
@@ -74,6 +77,7 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
         }
         v
     };
+    rilu_murky::log_str(2, "rilu: phase A loading symbols");
     let table = match img.symtab {
         Some(loc) => symbols::SymbolTable::load(&mem, &img, &loc, &kinds, 1)?,
         None => {
@@ -82,8 +86,10 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
             return Err(Status::NOT_FOUND);
         }
     };
+    rilu_murky::log_str(2, "rilu: phase A symbols loaded, enumerating kexts");
     let loaded = kext::enumerate_loaded(&mem, rilu_murky::kmod_list_head_addr())
         .unwrap_or_else(|_| alloc::vec::Vec::new_in(KernelAlloc));
+    rilu_murky::log_str(2, "rilu: phase A kexts enumerated");
     with_host(|state: &mut HostState| {
         state.image = Some(img);
         state.symbols = Some(table);

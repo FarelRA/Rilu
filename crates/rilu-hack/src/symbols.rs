@@ -158,6 +158,11 @@ impl SymbolTable {
                 let name_addr = str_start
                     .checked_add(u64::from(n_strx))
                     .ok_or(Status::INVALID_ARGUMENT)?;
+                if u64::from(n_strx) >= loc.strsize
+                    || image.region_for(name_addr, 1).is_none()
+                {
+                    return Err(Status::INVALID_ARGUMENT);
+                }
                 read_cstr(mem, name_addr, MAX_STR_BYTES)?
             };
             let kind = if n_sect == 0 {
