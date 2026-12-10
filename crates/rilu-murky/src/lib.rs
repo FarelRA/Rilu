@@ -67,6 +67,32 @@ unsafe extern "C" {
     pub fn IOSimpleLockUnlock(lock: *mut c_void);
     /// XNU `IOSimpleLockFree`.
     pub fn IOSimpleLockFree(lock: *mut c_void);
+    /// XNU vnode KPI (`bsd/sys/vnode.h`, `bsd/vfs/kpi_vfs.c`): path lookup
+    /// returning a vnode with an iocount held (drop with `vnode_put`).
+    pub fn vnode_lookup(
+        path: *const c_char,
+        flags: i32,
+        vpp: *mut *mut c_void,
+        ctx: *mut c_void,
+    ) -> i32;
+    /// XNU vnode KPI: drop one iocount from a looked-up vnode.
+    pub fn vnode_put(vp: *mut c_void) -> i32;
+    /// XNU `vfs_context_create` (`bsd/sys/vnode.h`): NULL template uses the
+    /// running thread's context (the Lilu `kern_file.cpp` pattern).
+    pub fn vfs_context_create(ctx: *mut c_void) -> *mut c_void;
+    /// XNU `vfs_context_rele`: release a context from `vfs_context_create`.
+    pub fn vfs_context_rele(ctx: *mut c_void) -> i32;
+    /// XNU `uio_create` (`bsd/sys/uio.h`): kernel-space IO vector.
+    pub fn uio_create(iovcount: i32, offset: i64, spacetype: i32, iodirection: i32) -> *mut c_void;
+    /// XNU `uio_addiov`: append one iovec to a `uio_create` vector.
+    pub fn uio_addiov(uio: *mut c_void, baseaddr: u64, length: u64) -> i32;
+    /// XNU `uio_resid`: bytes remaining in the vector.
+    pub fn uio_resid(uio: *mut c_void) -> i64;
+    /// XNU `uio_free`: release a `uio_create` vector.
+    pub fn uio_free(uio: *mut c_void);
+    /// XNU `VNOP_READ` (`bsd/vfs/kpi_vfs.c`): dispatch a read through the
+    /// vnode ops vector; returns an errno.
+    pub fn VNOP_READ(vp: *mut c_void, uio: *mut c_void, ioflag: i32, ctx: *mut c_void) -> i32;
     /// Kernel Mach-O header (defined by the kernel image; its address is
     /// the kernel base including the KASLR slide).
     pub static mh_execute_header: u8;
@@ -1023,14 +1049,15 @@ pub mod cpp {
     }
 }
 
-// ---- platform service backends (kernel IO is E6/VM-gated) -------------------
+// ---- platform service backends ----------------------------------------------
 //
 // Policy (capabilities, allowlists, path rules, buffer semantics) lives
 // in `rilu-hack::services`. The murky backends below are the kernel-IO
 // edge: IORegistry/EFI/NVRAM require vtable dispatch or the validated
-// EFI trampoline (experiment E6), and vnode reads require a VM-proven
-// `uio` layout. Until a DUT proves them they fail closed with
-// `UNSUPPORTED` — the kernel stays up and plugins get a clean status.
+// EFI trampoline (experiment E6) and fail closed with `UNSUPPORTED`
+// until a DUT proves them. The vnode file backend follows Lilu's
+// `kern_file.cpp` pattern (`vnode_lookup` + `uio_create`/`UIO_SYSSPACE` +
+// `VNOP_READ`) and is guest-proven (see `tests/vm/manual-test.sh`).
 
 /// Device backend placeholder (`IORegistry` vtable = E6).
 #[derive(Debug, Clone, Copy)]
@@ -1078,18 +1105,200 @@ impl rilu_pristine::services::NvramBackend for MurkyNvramBackend {
     }
 }
 
-/// File backend placeholder (vnode/uio = VM-gated).
+/// File backend over the vnode KPI (Lilu `kern_file.cpp` pattern).
+///
+/// Thread context only: `vnode_lookup`/`VNOP_READ` may sleep. Callers
+/// (hack service layer) hold no spinlock across this call. The relative
+/// config-root path is resolved against `/` here — the policy layer has
+/// already forbidden `..`/absolute escapes, so the join cannot escape
+/// the root.
 #[derive(Debug, Clone, Copy)]
 pub struct MurkyFileBackend;
+
+/// Map a BSD errno from the vnode KPI to an ABI `Status`.
+#[cfg(not(feature = "host-mock"))]
+fn errno_status(errno: i32) -> rilu_abi::Status {
+    match errno {
+        // ENOENT / ENOTDIR: missing file or missing path component.
+        2 | 20 => rilu_abi::Status::NOT_FOUND,
+        _ => rilu_abi::Status::IO,
+    }
+}
+
+/// Read up to `dest.len()` bytes at `offset` via a fresh kernel `uio`.
+/// Returns the byte count (short at EOF). Thread context only (may sleep).
+#[cfg(not(feature = "host-mock"))]
+fn vfs_read_at(
+    vp: *mut c_void,
+    ctx: *mut c_void,
+    offset: i64,
+    dest: *mut u8,
+    len: usize,
+) -> Result<usize, rilu_abi::Status> {
+    use rilu_abi::Status;
+    if len == 0 {
+        return Ok(0);
+    }
+    // SAFETY: UIO_SYSSPACE (2) + UIO_READ (0) per bsd/sys/uio.h; fresh
+    // one-iovec vector for this read.
+    let uio = unsafe { uio_create(1, offset, 2, 0) };
+    if uio.is_null() {
+        return Err(Status::NO_MEMORY);
+    }
+    // SAFETY: dest..dest+len is the caller's live writable buffer for the
+    // call; uio_addiov records it for VNOP_READ consumption below.
+    let err = unsafe { uio_addiov(uio, dest as usize as u64, len as u64) };
+    if err != 0 {
+        // SAFETY: uio from uio_create above, freed exactly once here.
+        unsafe { uio_free(uio) };
+        return Err(errno_status(err));
+    }
+    let mut failure: Option<Status> = None;
+    // SAFETY: uio from uio_create above; resid is a plain query.
+    let mut resid = unsafe { uio_resid(uio) };
+    while resid > 0 {
+        // SAFETY: vp is a looked-up vnode (iocount held by caller), uio is
+        // live and owned here, ctx is the caller's fresh vfs context.
+        let err = unsafe { VNOP_READ(vp, uio, 0, ctx) };
+        if err != 0 {
+            failure = Some(errno_status(err));
+            break;
+        }
+        // SAFETY: uio still live; query residual after the read.
+        let next = unsafe { uio_resid(uio) };
+        if next < 0 {
+            failure = Some(Status::IO);
+            break;
+        }
+        if next == resid {
+            break; // EOF / no progress: short read.
+        }
+        resid = next;
+    }
+    // SAFETY: uio from uio_create above, freed exactly once on every path.
+    unsafe { uio_free(uio) };
+    if let Some(e) = failure {
+        return Err(e);
+    }
+    // SAFETY: resid is within [0, len] by uio contract (initially len,
+    // only decreased by VNOP_READ); checked conversion guards the rest.
+    let done = i64::try_from(len)
+        .ok()
+        .and_then(|total| total.checked_sub(resid))
+        .and_then(|d| usize::try_from(d).ok())
+        .ok_or(Status::IO)?;
+    Ok(done)
+}
 
 impl rilu_pristine::services::FileBackend for MurkyFileBackend {
     fn read(
         &self,
-        _path: &str,
-        _out: &mut [u8],
+        path: &str,
+        out: &mut [u8],
     ) -> Result<rilu_pristine::services::BackendRead, rilu_abi::Status> {
-        Err(rilu_abi::Status::UNSUPPORTED)
+        #[cfg(feature = "host-mock")]
+        {
+            let _ = (path, out);
+            Err(rilu_abi::Status::UNSUPPORTED)
+        }
+        #[cfg(not(feature = "host-mock"))]
+        {
+            use rilu_abi::Status;
+            // Join onto `/` in a bounded stack buffer (policy already
+            // bounds the path at 256 bytes and forbids NUL/`..`).
+            let mut cpath = [0u8; 258];
+            if let Some(first) = cpath.first_mut() {
+                *first = b'/';
+            }
+            let bytes = path.as_bytes();
+            if bytes.len() > 256 || bytes.contains(&0) {
+                return Err(Status::INVALID_ARGUMENT);
+            }
+            let Some(dst) = cpath.get_mut(1..1usize.checked_add(bytes.len()).unwrap_or(0)) else {
+                return Err(Status::INVALID_ARGUMENT);
+            };
+            dst.copy_from_slice(bytes);
+            // SAFETY: NULL template = running thread's context (Lilu pattern).
+            let ctx = unsafe { vfs_context_create(core::ptr::null_mut()) };
+            if ctx.is_null() {
+                return Err(Status::IO);
+            }
+            let mut vp: *mut c_void = core::ptr::null_mut();
+            // SAFETY: cpath is NUL-terminated stack storage for the call;
+            // vp receives a looked-up vnode (iocount) or stays null.
+            let err = unsafe { vnode_lookup(cpath.as_ptr().cast::<c_char>(), 0, &raw mut vp, ctx) };
+            if err != 0 || vp.is_null() {
+                // SAFETY: ctx from vfs_context_create above; released once.
+                unsafe { vfs_context_rele(ctx) };
+                return Err(if err != 0 {
+                    errno_status(err)
+                } else {
+                    Status::IO
+                });
+            }
+            let result = murky_file_read_inner(vp, ctx, out);
+            // SAFETY: vp iocount from the successful lookup; dropped once.
+            unsafe { vnode_put(vp) };
+            // SAFETY: ctx from vfs_context_create above; released once,
+            // after the vnode drop (Lilu ordering).
+            unsafe { vfs_context_rele(ctx) };
+            result
+        }
     }
+}
+
+/// Inner read sequence for [`MurkyFileBackend`] with vnode/context held.
+#[cfg(not(feature = "host-mock"))]
+fn murky_file_read_inner(
+    vp: *mut c_void,
+    ctx: *mut c_void,
+    out: &mut [u8],
+) -> Result<rilu_pristine::services::BackendRead, rilu_abi::Status> {
+    use rilu_abi::Status;
+    use rilu_pristine::services::BackendRead;
+    let n = vfs_read_at(vp, ctx, 0, out.as_mut_ptr(), out.len())?;
+    if n < out.len() {
+        return Ok(BackendRead::Done(n));
+    }
+    // Buffer full (or empty): probe one more byte to distinguish an exact
+    // fit from a too-small buffer.
+    let mut probe = [0u8; 1];
+    let extra = vfs_read_at(
+        vp,
+        ctx,
+        i64::try_from(out.len()).unwrap_or(i64::MAX),
+        probe.as_mut_ptr(),
+        1,
+    )?;
+    if extra == 0 {
+        return Ok(BackendRead::Done(n));
+    }
+    // File is larger than the buffer: count its exact size by chunked
+    // reads (bounded scratch, bounded total) and report TooSmall.
+    let mut total = u64::try_from(out.len())
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    let mut scratch: alloc::vec::Vec<u8, KernelAlloc> = alloc::vec::Vec::new_in(KernelAlloc);
+    scratch
+        .try_reserve_exact(64 * 1024)
+        .map_err(|_| Status::NO_MEMORY)?;
+    scratch.resize(64 * 1024, 0);
+    loop {
+        let offset = i64::try_from(total).map_err(|_| Status::IO)?;
+        let got = vfs_read_at(vp, ctx, offset, scratch.as_mut_ptr(), scratch.len())?;
+        if got == 0 {
+            break;
+        }
+        total = total
+            .checked_add(u64::try_from(got).unwrap_or(0))
+            .ok_or(Status::IO)?;
+        if total > 256 * 1024 * 1024 {
+            break; // lower-bound required size; avoids unbounded counting
+        }
+    }
+    Ok(BackendRead::TooSmall(
+        usize::try_from(total).unwrap_or(usize::MAX),
+    ))
 }
 
 /// Invoke `on_kext_unloaded` (signature `(u32, u64) -> Status`).

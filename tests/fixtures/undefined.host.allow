@@ -30,3 +30,14 @@ _IOSimpleLockAlloc
 _IOSimpleLockLock
 _IOSimpleLockUnlock
 _IOSimpleLockFree
+# File backend (M3): bsd/sys/vnode.h + bsd/sys/uio.h + bsd/vfs/kpi_vfs.c
+# (Lilu kern_file.cpp pattern; VNOP_READ is the exported KPI dispatcher)
+_vnode_lookup
+_vnode_put
+_vfs_context_create
+_vfs_context_rele
+_uio_create
+_uio_addiov
+_uio_resid
+_uio_free
+_VNOP_READ

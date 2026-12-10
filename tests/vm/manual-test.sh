@@ -94,7 +94,9 @@ wait "$QEMU_PID" 2>/dev/null || true
 
 # QEMU file-chardev buffers serial output until exit: re-check markers now.
 if [[ -z "$result" ]] && grep -q "RILU-PHASEA-OK" "$WORKDIR/serial.log" 2>/dev/null &&
-    grep -q "PLUGIN-REVERTED" "$WORKDIR/serial.log" 2>/dev/null; then
+    grep -q "PLUGIN-REVERTED" "$WORKDIR/serial.log" 2>/dev/null &&
+    grep -q "PLUGIN-FILEREAD-OK" "$WORKDIR/serial.log" 2>/dev/null &&
+    grep -qx "PLUGIN-FILEREAD-MISSING" "$WORKDIR/serial.log" 2>/dev/null; then
     result="serial"
 elif [[ -z "$result" ]] && grep -q "RILU-START" "$WORKDIR/serial.log" 2>/dev/null; then
     result="started-only"

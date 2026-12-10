@@ -1,10 +1,11 @@
 //! Platform services: capability gating, allowlists, path validation,
 //! and buffer semantics over `rilu-pristine` backend traits (M3).
 //!
-//! The kernel IO itself (IORegistry vtable dispatch, EFI trampoline,
-//! IODTNVRAM, vnode reads) lives behind the traits in `rilu-murky` and
-//! is VM-gated (E6): backends return `UNSUPPORTED` until a DUT proves
-//! the call. Everything policy-shaped is implemented and tested here:
+//! The kernel IO itself lives behind the traits in `rilu-murky`:
+//! IORegistry vtable dispatch and the EFI trampoline are VM-gated (E6)
+//! and fail closed with `UNSUPPORTED`; the vnode file backend is
+//! implemented (guest-proven). Everything policy-shaped is implemented
+//! and tested here:
 //! capability checks fail closed, NVRAM writes need the allowlist plus
 //! `rilu.nvram=1`, file paths cannot escape the config root, and
 //! too-small buffers report the required length with
