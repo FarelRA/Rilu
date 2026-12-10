@@ -98,6 +98,10 @@ for marker in RILU-PHASEA-OK PLUGIN-REVERTED PLUGIN-FILEREAD-OK; do
     grep -q "$marker" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 done
 grep -qx "PLUGIN-FILEREAD-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# Kext-load delivery: a declared dependency's bundle identifier line
+# (logged verbatim by the plugin from on_kext_loaded) + nonzero-UUID marker.
+grep -qE "^(com\.apple\.(driver\.AppleACPIPlatform|iokit\.IOPCIFamily|filesystems\.apfs))$" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+grep -qx "PLUGIN-KEVT-UUIDNZ" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 if [[ -z "$result" && "$proof" == "1" ]]; then
     result="serial"
 elif [[ -z "$result" ]] && grep -q "RILU-START" "$WORKDIR/serial.log" 2>/dev/null; then
