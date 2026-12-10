@@ -1380,12 +1380,12 @@ fn murky_device_property_inner(
     }
 }
 
-/// EFI runtime-services call trampoline: a faithful port of Lilu's
-/// `performEfiCallAsm64` (`kern_efi_trampoline_x86_64.s`) to Intel
-/// syntax — loads MS-x64 argument registers from `pal_efi_registers`,
-/// copies the stack-argument block, calls the firmware function, and
-/// stores `rax` (status) back. No CR3/GDT switch: XNU keeps the EFI
-/// runtime region mapped in kernel space (`gPEEFIRuntimeServices`).
+// EFI runtime-services call trampoline: a faithful port of Lilu's
+// `performEfiCallAsm64` (`kern_efi_trampoline_x86_64.s`) to Intel
+// syntax — loads MS-x64 argument registers from `pal_efi_registers`,
+// copies the stack-argument block, calls the firmware function, and
+// stores `rax` (status) back. No CR3/GDT switch: XNU keeps the EFI
+// runtime region mapped in kernel space (`gPEEFIRuntimeServices`).
 #[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
 core::arch::global_asm!(
     ".globl _riluEfiCallAsm64",
