@@ -109,6 +109,9 @@ grep -qx "PLUGIN-DEV-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # NVRAM read: allowlisted variable hit (OK/BIG) + policy NOT_FOUND (exact).
 grep -qE "PLUGIN-NVRAM-(OK|BIG)" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "PLUGIN-NVRAM-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# EFI runtime: BootOrder hit (OK/BIG) + missing-var NOT_FOUND (exact).
+grep -qE "PLUGIN-EFI-(OK|BIG)" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+grep -qx "PLUGIN-EFI-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 if [[ -z "$result" && "$proof" == "1" ]]; then
     result="serial"
 elif [[ -z "$result" ]] && grep -q "RILU-START" "$WORKDIR/serial.log" 2>/dev/null; then

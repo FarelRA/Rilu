@@ -110,6 +110,11 @@ unsafe extern "C" {
     pub static gIOServicePlane: *const c_void;
     /// Device-tree plane global (see `gIOServicePlane`).
     pub static gIODTPlane: *const c_void;
+    /// XNU EFI globals (`pexpert/i386/efi.h` users): system table and
+    /// the virtual-mapped runtime services table (null pre-EFI-boot).
+    pub static gPEEFISystemTable: *const c_void;
+    /// Virtual-mapped `EFI_RUNTIME_SERVICES` (see `gPEEFISystemTable`).
+    pub static gPEEFIRuntimeServices: *const c_void;
 }
 
 /// Address of the running kernel's Mach-O header (0 when unavailable).
@@ -1258,7 +1263,6 @@ fn murky_device_property_inner(
 ) -> Result<rilu_pristine::services::BackendRead, rilu_abi::Status> {
     {
         use rilu_abi::Status;
-        use rilu_pristine::services::BackendRead;
         // Optional "Plane:path" prefix selects the plane; default is
         // IOService with IODeviceTree fallback (v1 selection rule).
         let (dt_first, path_part): (bool, &str) =
@@ -1349,7 +1353,7 @@ fn murky_device_property_inner(
         let len_usize = usize::try_from(len).unwrap_or(usize::MAX);
         if len_usize > out.len() {
             murky_release(entry);
-            return Ok(BackendRead::TooSmall(len_usize));
+            return Ok(rilu_pristine::services::BackendRead::TooSmall(len_usize));
         }
         let get_bytes: unsafe extern "C" fn(*mut c_void) -> *const u8 =
                 // SAFETY: slot 0x178 measured as OSData::getBytesNoCopy.
@@ -1372,21 +1376,233 @@ fn murky_device_property_inner(
             unsafe { core::ptr::copy_nonoverlapping(bytes, out.as_mut_ptr(), len_usize) };
         }
         murky_release(entry);
-        Ok(BackendRead::Done(len_usize))
+        Ok(rilu_pristine::services::BackendRead::Done(len_usize))
     }
 }
 
-/// EFI backend placeholder (runtime trampoline = VM-gated).
+/// EFI runtime-services call trampoline: a faithful port of Lilu's
+/// `performEfiCallAsm64` (`kern_efi_trampoline_x86_64.s`) to Intel
+/// syntax — loads MS-x64 argument registers from `pal_efi_registers`,
+/// copies the stack-argument block, calls the firmware function, and
+/// stores `rax` (status) back. No CR3/GDT switch: XNU keeps the EFI
+/// runtime region mapped in kernel space (`gPEEFIRuntimeServices`).
+#[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+core::arch::global_asm!(
+    ".globl _riluEfiCallAsm64",
+    "_riluEfiCallAsm64:",
+    "push rbp",
+    "mov rbp, rsp",
+    "push rbx",
+    "push r12",
+    "push r13",
+    "push r14",
+    "push r15",
+    "push rsi",
+    "push rcx",
+    "sub rsp, 8",
+    "sub rsp, rcx",
+    "xor r8, r8",
+    "1:",
+    "mov rax, qword ptr [rdx + r8]",
+    "mov qword ptr [rsp + r8], rax",
+    "add r8, 8",
+    "cmp r8, rcx",
+    "jne 1b",
+    "mov rcx, qword ptr [rsi]",
+    "mov rdx, qword ptr [rsi + 8]",
+    "mov r8, qword ptr [rsi + 16]",
+    "mov r9, qword ptr [rsi + 24]",
+    "mov rax, qword ptr [rsi + 32]",
+    "call rdi",
+    "mov rsi, qword ptr [rbp - 48]",
+    "mov qword ptr [rsi + 32], rax",
+    "mov rcx, qword ptr [rbp - 56]",
+    "add rsp, rcx",
+    "add rsp, 8",
+    "pop rcx",
+    "pop rsi",
+    "pop r15",
+    "pop r14",
+    "pop r13",
+    "pop r12",
+    "pop rbx",
+    "leave",
+    "ret",
+);
+
+#[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+unsafe extern "C" {
+    /// MS-x64-ABI firmware call shim (see trampoline above).
+    fn riluEfiCallAsm64(
+        func: u64,
+        regs: *mut EfiRegs,
+        stack_contents: *const u64,
+        stack_size: usize,
+    );
+}
+
+/// `pal_efi_registers` layout (Lilu `kern_efi.cpp`).
+#[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+#[repr(C)]
+struct EfiRegs {
+    rcx: u64,
+    rdx: u64,
+    r8: u64,
+    r9: u64,
+    rax: u64,
+}
+
+/// Serializes firmware runtime calls from our side (`AppleEFIRuntime`
+/// takes its own lock; Lilu accepts the same residual race — see its
+/// `get()` comment. We at least never call firmware concurrently
+/// with ourselves).
+#[cfg(not(feature = "host-mock"))]
+static EFI_LOCK: SpinLock<()> = SpinLock::new(());
+
+/// EFI status codes (UEFI spec: error bit | code).
+#[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+const EFI_BUFFER_TOO_SMALL: u64 = 0x8000_0000_0000_0005;
+/// See `EFI_BUFFER_TOO_SMALL`.
+#[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+const EFI_NOT_FOUND: u64 = 0x8000_0000_0000_000E;
+/// `EFI_RUNTIME_SERVICES.GetVariable` byte offset (24-byte table
+/// header + 6 preceding function pointers, `pexpert/i386/efi.h`).
+#[cfg(not(feature = "host-mock"))]
+const EFI_GET_VARIABLE_OFFSET: usize = 72;
+/// `EFI_GLOBAL_VARIABLE_GUID` (8BE4DF61-93CA-11D2-AA0D-00E098032B8C),
+/// little-endian field encoding.
+#[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+const EFI_GLOBAL_VARIABLE_GUID: [u8; 16] = [
+    0x61, 0xDF, 0xE4, 0x8B, 0xCA, 0x93, 0xD2, 0x11, 0xAA, 0x0D, 0x00, 0xE0, 0x98, 0x03, 0x2B, 0x8C,
+];
+
+/// EFI backend over the firmware runtime-services table (read-only).
+/// Thread context only: the trampoline switches to the firmware
+/// calling convention on the caller's stack; callers hold no spinlock
+/// (our own `EFI_LOCK` serializes firmware entry).
 #[derive(Debug, Clone, Copy)]
 pub struct MurkyEfiBackend;
 
 impl rilu_pristine::services::EfiBackend for MurkyEfiBackend {
     fn variable(
         &self,
-        _name: &str,
-        _out: &mut [u8],
+        name: &str,
+        out: &mut [u8],
     ) -> Result<rilu_pristine::services::BackendRead, rilu_abi::Status> {
-        Err(rilu_abi::Status::UNSUPPORTED)
+        #[cfg(feature = "host-mock")]
+        {
+            let _ = (name, out);
+            Err(rilu_abi::Status::UNSUPPORTED)
+        }
+        #[cfg(not(feature = "host-mock"))]
+        {
+            murky_efi_variable(name, out)
+        }
+    }
+}
+
+/// Inner EFI variable read (real kernel path).
+#[cfg(not(feature = "host-mock"))]
+fn murky_efi_variable(
+    name: &str,
+    out: &mut [u8],
+) -> Result<rilu_pristine::services::BackendRead, rilu_abi::Status> {
+    use rilu_abi::Status;
+    // SAFETY: EFI globals are kernel-owned pointer variables; null when
+    // the boot did not come up through EFI (or pre-ExitBootServices setup).
+    let (system_table, runtime) = unsafe {
+        (
+            core::ptr::read(core::ptr::addr_of!(gPEEFISystemTable)),
+            core::ptr::read(core::ptr::addr_of!(gPEEFIRuntimeServices)),
+        )
+    };
+    if system_table.is_null() || runtime.is_null() {
+        return Err(Status::UNSUPPORTED);
+    }
+    // SAFETY: runtime is the live EFI_RUNTIME_SERVICES table; GetVariable
+    // is the pointer at byte offset 72 (header-verified in efi.h).
+    let func = unsafe {
+        core::ptr::read_unaligned(
+            runtime
+                .cast::<u8>()
+                .add(EFI_GET_VARIABLE_OFFSET)
+                .cast::<u64>(),
+        )
+    };
+    if func == 0 {
+        return Err(Status::UNSUPPORTED);
+    }
+    // Name -> UTF-16LE (with surrogate pairs), bounded.
+    let mut name16 = [0u16; 130];
+    let mut units = 0usize;
+    for ch in name.chars() {
+        let cp = ch as u32;
+        let pair: [u32; 2] = if cp < 0x1_0000 {
+            [cp, u32::MAX]
+        } else {
+            let v = cp.saturating_sub(0x1_0000);
+            [
+                0xD800u32.saturating_add(v >> 10),
+                0xDC00u32.saturating_add(v & 0x3FF),
+            ]
+        };
+        for unit in pair {
+            if unit == u32::MAX {
+                continue;
+            }
+            let Some(slot) = name16.get_mut(units) else {
+                return Err(Status::INVALID_ARGUMENT);
+            };
+            *slot = u16::try_from(unit).unwrap_or(0);
+            units = units.saturating_add(1);
+        }
+    }
+    let _guard = EFI_LOCK.lock();
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = &out;
+        Err(Status::UNSUPPORTED)
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut attr: u32 = 0;
+        let mut size = u64::try_from(out.len()).unwrap_or(u64::MAX);
+        let mut regs = EfiRegs {
+            rcx: name16.as_ptr() as u64,
+            rdx: EFI_GLOBAL_VARIABLE_GUID.as_ptr() as u64,
+            r8: core::ptr::addr_of_mut!(attr) as u64,
+            r9: core::ptr::addr_of_mut!(size) as u64,
+            rax: 0,
+        };
+        let stack_args: [u64; 6] = [0, 0, 0, 0, out.as_mut_ptr() as u64, 0];
+        // SAFETY: func is firmware GetVariable in the mapped runtime table;
+        // regs/stack_args point to live stack storage for the call; the
+        // trampoline preserves callee-saved registers and restores rsp.
+        // Firmware writes status into regs.rax (trampoline stores it back).
+        unsafe {
+            riluEfiCallAsm64(
+                func,
+                &raw mut regs,
+                stack_args.as_ptr(),
+                core::mem::size_of_val(&stack_args),
+            )
+        };
+        match regs.rax {
+            0 => {
+                let written = usize::try_from(size).unwrap_or(usize::MAX);
+                if written > out.len() {
+                    Ok(rilu_pristine::services::BackendRead::TooSmall(written))
+                } else {
+                    Ok(rilu_pristine::services::BackendRead::Done(written))
+                }
+            }
+            EFI_BUFFER_TOO_SMALL => {
+                let required = usize::try_from(size).unwrap_or(usize::MAX);
+                Ok(rilu_pristine::services::BackendRead::TooSmall(required))
+            }
+            EFI_NOT_FOUND => Err(Status::NOT_FOUND),
+            _ => Err(Status::IO),
+        }
     }
 }
 
@@ -1583,10 +1799,9 @@ fn murky_file_read_inner(
     out: &mut [u8],
 ) -> Result<rilu_pristine::services::BackendRead, rilu_abi::Status> {
     use rilu_abi::Status;
-    use rilu_pristine::services::BackendRead;
     let n = vfs_read_at(vp, ctx, 0, out.as_mut_ptr(), out.len())?;
     if n < out.len() {
-        return Ok(BackendRead::Done(n));
+        return Ok(rilu_pristine::services::BackendRead::Done(n));
     }
     // Buffer full (or empty): probe one more byte to distinguish an exact
     // fit from a too-small buffer.
@@ -1599,7 +1814,7 @@ fn murky_file_read_inner(
         1,
     )?;
     if extra == 0 {
-        return Ok(BackendRead::Done(n));
+        return Ok(rilu_pristine::services::BackendRead::Done(n));
     }
     // File is larger than the buffer: count its exact size by chunked
     // reads (bounded scratch, bounded total) and report TooSmall.
@@ -1624,7 +1839,7 @@ fn murky_file_read_inner(
             break; // lower-bound required size; avoids unbounded counting
         }
     }
-    Ok(BackendRead::TooSmall(
+    Ok(rilu_pristine::services::BackendRead::TooSmall(
         usize::try_from(total).unwrap_or(usize::MAX),
     ))
 }
