@@ -81,6 +81,7 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     rilu_murky::log_str(2, "rilu: phase A parsing kernel image");
     let img = image::parse_image(&mem, base)?;
     rilu_murky::log_str(2, "rilu: phase A image parsed");
+    rilu_murky::serial_write(b"RILU-IMAGE-OK\n");
     if phasea_limit() <= 1 {
         rilu_murky::log_str(2, "rilu: phase A limited (image only)");
         PHASE_A_DONE.store(true, Ordering::Release);
@@ -108,6 +109,7 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
         }
     };
     rilu_murky::log_str(2, "rilu: phase A symbols loaded");
+    rilu_murky::serial_write(b"RILU-SYMBOLS-OK\n");
     if phasea_limit() <= 2 {
         rilu_murky::log_str(2, "rilu: phase A limited (no kext enumeration)");
         with_host(|state: &mut HostState| {
@@ -122,6 +124,7 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     let loaded = kext::enumerate_loaded(&mem, rilu_murky::kmod_list_head_addr())
         .unwrap_or_else(|_| alloc::vec::Vec::new_in(KernelAlloc));
     rilu_murky::log_str(2, "rilu: phase A kexts enumerated");
+    rilu_murky::serial_write(b"RILU-ENUM-OK\n");
     with_host(|state: &mut HostState| {
         state.image = Some(img);
         state.symbols = Some(table);
