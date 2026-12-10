@@ -42,6 +42,7 @@ script -q /dev/null python3 macrecovery.py \
 DMG="com.apple.recovery.boot/BaseSystem.dmg"
 [[ -f "$DMG" ]] || { echo "build-recovery-iso: $DMG missing after download" >&2; exit 1; }
 
-hdiutil makehybrid -hfs -udf -default-volume-name "Tahoe_Recovery" -o "$OUT" "$DMG"
+# LongQT builder also runs this under sudo (makehybrid needs it on CI runners).
+sudo hdiutil makehybrid -hfs -udf -default-volume-name "Tahoe_Recovery" -o "$OUT" "$DMG"
 shasum -a 256 "$OUT" | tee "$OUT.sha256"
 ls -lh "$OUT"
