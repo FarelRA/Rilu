@@ -267,7 +267,13 @@ fn build_kext(opts: &Opts) -> Result<ExitCode, String> {
         let bundle = root().join("dist/Rilu.kext/Contents/MacOS");
         std::fs::create_dir_all(&bundle).map_err(|e| e.to_string())?;
         let bin = bundle.join("Rilu");
+        // E1 finding (Xcode 26 ld64): `-uuid <value>` is rejected as an
+        // unknown option. ld64 derives LC_UUID deterministically from the
+        // output content; the CI double-build gate proves reproducibility
+        // of the resulting bytes. The SHA-256-derived UUID is logged for
+        // provenance and used again if a future ld64 accepts it.
         let uuid = deterministic_uuid()?;
+        println!("deterministic UUID (provenance): {uuid}");
         let mut ld = Command::new("xcrun");
         ld.args([
             "--sdk",
@@ -288,8 +294,6 @@ fn build_kext(opts: &Opts) -> Result<ExitCode, String> {
             "_kmod_info",
             "-u",
             "_RILU_HOST_API_V1",
-            "-uuid",
-            &uuid,
             "-o",
         ]);
         ld.arg(&bin);
