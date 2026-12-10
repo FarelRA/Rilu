@@ -99,6 +99,8 @@ pub struct ImageInfo {
     pub segments: Vec<Segment, KernelAlloc>,
     /// Symbol table location, when present.
     pub symtab: Option<SymtabLoc>,
+    /// Mach-O filetype (`0xC` = `MH_FILESET` kernel collection).
+    pub filetype: u32,
 }
 
 fn read_u32<M: MemoryAccess>(mem: &M, addr: u64) -> Result<u32, Status> {
@@ -135,6 +137,7 @@ pub fn parse_image<M: MemoryAccess>(mem: &M, base: u64) -> Result<ImageInfo, Sta
     if cputype != CPU_TYPE_X86_64 {
         return Err(Status::NOT_FOUND);
     }
+    let filetype = read_u32(mem, base.checked_add(12).ok_or(Status::INVALID_ARGUMENT)?)?;
     let ncmds = read_u32(mem, base.checked_add(16).ok_or(Status::INVALID_ARGUMENT)?)?;
     let sizeofcmds = read_u32(mem, base.checked_add(20).ok_or(Status::INVALID_ARGUMENT)?)?;
     if ncmds > MAX_CMDS || u64::from(sizeofcmds) > MAX_CMDS_BYTES {
@@ -311,6 +314,7 @@ pub fn parse_image<M: MemoryAccess>(mem: &M, base: u64) -> Result<ImageInfo, Sta
         uuid,
         segments,
         symtab,
+        filetype,
     })
 }
 
@@ -319,6 +323,20 @@ impl ImageInfo {
     #[must_use]
     pub const fn slide_addr(&self, linked: u64) -> u64 {
         linked.wrapping_add(self.slide)
+    }
+
+    /// Kernel-collection inner kernel address: the `__TEXT_EXEC` segment
+    /// vmaddr of an `MH_FILESET` outer header (Lilu `kcGetRunningAddresses`
+    /// technique). `None` for non-collection images.
+    #[must_use]
+    pub fn inner_kernel_addr(&self) -> Option<u64> {
+        if self.filetype != 0xC {
+            return None;
+        }
+        self.segments
+            .iter()
+            .find(|seg| seg.name_bytes() == b"__TEXT_EXEC")
+            .map(|seg| seg.vmaddr)
     }
 
     /// Map a file offset to a runtime address via the segment that

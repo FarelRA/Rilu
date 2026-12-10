@@ -136,7 +136,7 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     }
     rilu_murky::serial_write(b"RILU-KMODCAND-OK\n");
     rilu_murky::log_str(2, "rilu: phase A parsing kernel image");
-    let img = match image::parse_image(&mem, base) {
+    let mut img = match image::parse_image(&mem, base) {
         Ok(img) => img,
         Err(e) => {
             let digit = u8::try_from(e.raw() & 0xf).unwrap_or(0);
@@ -153,6 +153,17 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     };
     rilu_murky::log_str(2, "rilu: phase A image parsed");
     rilu_murky::serial_write(b"RILU-IMAGE-OK\n");
+    // Kernel collection: outer MH_FILESET header has a stripped symtab;
+    // the inner kernel (at __TEXT_EXEC vmaddr) carries the real one.
+    if img.symtab.is_none_or(|loc| loc.nsyms == 0)
+        && let Some(inner_addr) = img.inner_kernel_addr()
+    {
+        rilu_murky::serial_write(b"RILU-KC-INNER\n");
+        if let Ok(inner) = image::parse_image(&mem, inner_addr) {
+            rilu_murky::serial_write(b"RILU-KC-INNER-OK\n");
+            img = inner;
+        }
+    }
     if phasea_limit() <= 1 {
         rilu_murky::log_str(2, "rilu: phase A limited (image only)");
         PHASE_A_DONE.store(true, Ordering::Release);
