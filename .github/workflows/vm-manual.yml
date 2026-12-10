@@ -76,6 +76,8 @@ jobs:
             echo "::error::/dev/kvm absent on this runner; nested virtualization unavailable."
             exit 1
           fi
+          # GH runners ship /dev/kvm root-owned; qemu needs write access.
+          sudo chmod 666 /dev/kvm || true
           ls -l /dev/kvm
       - name: Install QEMU + injection tools
         run: |
