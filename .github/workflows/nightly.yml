@@ -49,9 +49,14 @@ jobs:
       # pinned version supports our nightly, then pin it here.
       - name: Install Kani (latest locked; pin after toolchain verification)
         run: cargo install --locked kani-verifier
-      - run: cargo +nightly-2026-12-06 kani -p rilu-pristine --harness journal_no_double_free
-      - run: cargo +nightly-2026-12-06 kani -p rilu-pristine --harness hde64_length_bound
       - run: cargo +nightly-2026-12-06 kani -p rilu-abi --harness descriptor_validation_no_panic
+      # Pristine proofs use allocator_api (Vec::new_in), which Kani's
+      # bundled toolchain rejects as unstable (dispatch evidence
+      # 2026-12-10). Non-blocking until Kani's toolchain catches up.
+      - continue-on-error: true
+        run: cargo +nightly-2026-12-06 kani -p rilu-pristine --harness journal_no_double_free
+      - continue-on-error: true
+        run: cargo +nightly-2026-12-06 kani -p rilu-pristine --harness hde64_length_bound
 
   loom:
     runs-on: ubuntu-latest
