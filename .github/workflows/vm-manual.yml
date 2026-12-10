@@ -144,7 +144,6 @@ jobs:
       - name: Boot Tahoe recovery with Rilu.kext (KVM)
         env:
           RILU_BOOTARGS_EXTRA: ${{ inputs.bootargs_extra }}
-        env:
           BOOT_IMG: ${{ runner.temp }}/BOOT.img
           RECOVERY_ISO: ${{ runner.temp }}/recovery/Tahoe_Recovery.iso
           VM_TIMEOUT: ${{ inputs.timeout_seconds }}
