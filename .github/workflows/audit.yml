@@ -12,17 +12,15 @@ jobs:
   deps:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rilu
         with:
           toolchains: "1.100.1"
-      # TODO(pin): pin cargo-audit/cargo-deny to exact versions (see
-      # testing-and-ci §9.1); currently locked-latest for the daily job.
-      - name: Install audit tools
+      - name: Install audit tools (pinned)
         run: |
-          cargo install --locked cargo-audit
-          cargo install --locked cargo-deny
+          cargo install --locked cargo-audit --version 0.23.0
+          cargo install --locked cargo-deny --version 0.22.3
       - run: cargo audit
       - run: cargo deny check advisories licenses bans sources

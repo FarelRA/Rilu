@@ -83,6 +83,8 @@ fn next_is_value(args: &[String], idx: usize) -> bool {
                 | "--version"
                 | "--io-class"
                 | "--provider-class"
+                | "--from"
+                | "--to"
         )
     )
 }
@@ -110,6 +112,7 @@ fn run() -> Result<ExitCode, String> {
         "abi" => abi_cmd(&argv[1..]),
         "plist" => plist_cmd(&argv[1..]),
         "vm" => vm_cmd(&argv[1..]),
+        "migrate-lilu" => migrate_cmd(&argv[1..]),
         other => Err(format!("unknown command {other} (try macho|abi|plist|vm)")),
     }
 }
@@ -323,6 +326,27 @@ fn vm_cmd(args: &[String]) -> Result<ExitCode, String> {
                 .to_string(),
         ),
     }
+}
+
+/// Migration report (M5): diff undefined-symbol sets of a Lilu kext
+/// binary against a Rilu kext binary. Shared imports are candidates for
+/// the host allowlist; Lilu-only names list what a migration must solve
+/// through the SDK instead of direct imports.
+fn migrate_cmd(args: &[String]) -> Result<ExitCode, String> {
+    let (_pos, valued, _flags) = parse(args)?;
+    let from = valued
+        .get("from")
+        .ok_or("--from <Lilu binary> is required")?;
+    let to = valued.get("to").ok_or("--to <Rilu binary> is required")?;
+    let report = rilu_host::migrate::report(Path::new(from), Path::new(to))?;
+    match valued.get("out") {
+        Some(out) => {
+            std::fs::write(out, &report).map_err(|e| format!("write {out}: {e}"))?;
+            println!("wrote {out}");
+        }
+        None => print!("{report}"),
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn plist_cmd(args: &[String]) -> Result<ExitCode, String> {

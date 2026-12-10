@@ -242,12 +242,18 @@ Real plugins, typed hooks, and a stable ABI line.
       then the typed hook API for a curated set of kernel functions (design + ADR).
       Order matters: hooks land on a proven minor-bump path, not the other way round.
 - [ ] Plugin registry/listing (static, not a service).
-- [ ] Migration tooling: a `rilu-host migrate-lilu` report that maps symbols/kexts.
+- [x] Migration tooling: a `rilu-host migrate-lilu` report that maps symbols/kexts.
 - [ ] ABI 1.2 additions: device properties, user patch rollback, observability.
 - [ ] Performance tuning on the VM.
 - [ ] Community docs, examples, office hours.
 
 ### Exit criteria
+
+Status 2026-12-10 (groundwork): ADR-0014 proposes typed hooks (spike-gated);
+ABI compatibility rejection tests cover future-minor/major descriptors;
+`rilu-host migrate-lilu` diffs Lilu vs Rilu import surfaces; reusable
+`plugin-ci.yml` template added. Real plugin migrations and the VM matrix
+remain DUT-gated.
 
 - At least two real plugins are maintained against Rilu and pass the VM tests.
 - ABI 1.1 is backward compatible with 1.0.

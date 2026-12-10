@@ -13,3 +13,4 @@
 - [0011-c-interop-through-a-generated-abi-manifest-not-a-c-shim](0011-c-interop-through-a-generated-abi-manifest-not-a-c-shim.md)
 - [0012-two-phase-boot-fail-closed-refuse-unload-with-live-patches](0012-two-phase-boot-fail-closed-refuse-unload-with-live-patches.md)
 - [0013-macos-only-release-ci-self-hosted-vm-for-runtime-proof](0013-macos-only-release-ci-self-hosted-vm-for-runtime-proof.md)
+- [0014-typed-hooks](0014-typed-hooks.md)

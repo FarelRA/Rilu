@@ -8,16 +8,14 @@ on:
 permissions:
   contents: read
 
-# NOTE (M0): actions are pinned by major-version tag for the skeleton CI;
-# full-SHA pinning for every action/tool is a release gate (see
-# docs/src/guide/testing-and-ci.md §9.1 and the zizmor job added with M4
-# hardening). Toolchains themselves are pinned exactly below.
+# Actions are pinned to full commit SHAs (tag noted in comment); toolchains
+# and cargo tools are pinned exactly. See testing-and-ci.md §9.1.
 
 jobs:
   host:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rilu
@@ -37,7 +35,7 @@ jobs:
   kext:
     runs-on: ${{ vars.KEXT_RUNNER || 'macos-26-intel' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rilu
@@ -63,7 +61,7 @@ jobs:
         run: cargo +1.100.1 run -p xtask -- package --unsigned
       - name: Example plugin build + audit (Apple ld64, plugin allowlist)
         run: cargo +1.100.1 run -p xtask -- plugin build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Rilu-${{ github.sha }}
           path: |
@@ -73,7 +71,7 @@ jobs:
   fuzz-smoke:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rilu
@@ -82,3 +80,25 @@ jobs:
       - name: Install pinned cargo-fuzz 0.13.2
         run: cargo install cargo-fuzz --version 0.13.2 --locked
       - run: cargo +1.100.1 run -p xtask -- fuzz-smoke --seconds 60
+
+  semver:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-rilu
+        with:
+          toolchains: "1.100.1"
+      - name: Install pinned cargo-semver-checks 0.52.0
+        run: cargo install --locked cargo-semver-checks --version 0.52.0
+      - name: Semver check against last release baseline
+        run: |
+          if git tag -l 'v*' | grep -q .; then
+            BASE=$(git tag -l 'v*' --sort=-v:refname | head -n1)
+            echo "baseline: $BASE"
+            cargo +1.100.1 semver-checks check-release -p rilu-abi -p rilu-plugin --baseline-root "$BASE"
+          else
+            echo "no release tag yet; semver baseline check starts at first release"
+          fi

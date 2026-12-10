@@ -1,0 +1,92 @@
+name: plugin-ci
+
+# Reusable plugin CI (plugin handbook §9). Caller workflow example:
+#
+#   name: plugin
+#   on: [push, pull_request]
+#   permissions:
+#     contents: read
+#   jobs:
+#     plugin:
+#       uses: FarelRA/rilu/.github/workflows/plugin-ci.yml@v1
+#       with:
+#         plugin: .
+#
+# The caller repo is checked out automatically for reusable workflows.
+# Pins below must stay in sync with the rilu repo's own workflows.
+
+on:
+  workflow_call:
+    inputs:
+      plugin:
+        description: "Path to the plugin workspace root (author + glue crates)"
+        required: false
+        default: "."
+        type: string
+      kext-name:
+        description: "Bundle/executable name (defaults to Example)"
+        required: false
+        default: "Example"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install pinned host toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup component add rustfmt clippy --toolchain 1.100.1
+          rustup default 1.100.1
+      - name: Author crate must stay pristine safe Rust
+        working-directory: ${{ inputs.plugin }}
+        run: |
+          grep -rq '#!\[forbid(unsafe_code)\]' --include='lib.rs' . \
+            || grep -rq 'forbid(unsafe_code)' --include='*.rs' . \
+            || { echo "author crate missing #![forbid(unsafe_code)]"; exit 1; }
+          if grep -rnE 'unsafe \{|unsafe fn |unsafe impl' --include='*.rs' . | grep -v -- '-kext/'; then
+            echo "unsafe found outside glue crate"; exit 1
+          fi
+      - name: Format + clippy + tests
+        working-directory: ${{ inputs.plugin }}
+        run: |
+          cargo +1.100.1 fmt --all --check
+          cargo +1.100.1 clippy --workspace --all-targets -- -D warnings
+          cargo +1.100.1 test --workspace
+
+  kext:
+    runs-on: ${{ vars.KEXT_RUNNER || 'macos-26-intel' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install pinned toolchains
+        run: |
+          rustup toolchain install 1.100.1 nightly-2026-12-06 --profile minimal
+          rustup component add rust-src rustfmt clippy llvm-tools --toolchain nightly-2026-12-06 || true
+          rustup default 1.100.1
+          echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
+      - name: Checkout Rilu tooling (xtask + audit)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: FarelRA/rilu
+          ref: v1
+          path: .rilu
+          persist-credentials: false
+      - name: Build + link + audit plugin kext via Rilu xtask
+        run: |
+          GLUE=$(find "${{ inputs.plugin }}" -maxdepth 3 -name 'Cargo.toml' -path '*-kext/Cargo.toml' | head -n1)
+          test -n "$GLUE"
+          cargo +1.100.1 run --manifest-path .rilu/hosts/xtask/Cargo.toml -- \
+            plugin build --path "$(cd "$(dirname "$GLUE")" && pwd)" --name "${{ inputs.kext-name }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ inputs.kext-name }}-${{ github.sha }}
+          path: .rilu/dist/
+          if-no-files-found: warn
