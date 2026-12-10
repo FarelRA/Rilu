@@ -52,14 +52,15 @@ echo "boot: $BOOT_IMG + $RECOVERY_ISO (timeout ${TIMEOUT}s)"
 timeout "$TIMEOUT" "$@" &
 QEMU_PID=$!
 
-# Poll every 10s: screendump the framebuffer (verbose -v boot prints IOLog
-# to display) and OCR it; also watch the serial log directly.
+# Poll until panic, QEMU exit, or the deadline. Screendumps/OCR are
+# kept for artifacts and panic detection only — never as an early-exit
+# PASS signal: Phase B legitimately completes minutes after first
+# "rilu" evidence (it waits for mountroot), and killing QEMU on the
+# first framebuffer hit would truncate the proof chain. Serial proof
+# is evaluated after exit (QEMU file-chardev buffers until then).
 deadline=$((SECONDS + TIMEOUT))
 result=""
 while (( SECONDS < deadline )); do
-    if grep -q "rilu: loaded" "$WORKDIR/serial.log" 2>/dev/null; then
-        result="serial"; break
-    fi
     if grep -qi "panic" "$WORKDIR/serial.log" 2>/dev/null; then
         result="panic"; break
     fi
@@ -76,17 +77,13 @@ PY
     then
         if command -v tesseract >/dev/null && tesseract "$FRAME" "$WORKDIR/frame" >/dev/null 2>&1; then
             cp "$WORKDIR/frame.txt" "$WORKDIR/last-frame.txt" 2>/dev/null || true
-            if grep -qi "rilu" "$WORKDIR/frame.txt" 2>/dev/null && ! grep -qi "panic" "$WORKDIR/frame.txt"; then
-                result="framebuffer"; break
-            fi
             if grep -qi "panic" "$WORKDIR/frame.txt" 2>/dev/null; then
                 result="panic"; break
             fi
         fi
     fi
     kill -0 "$QEMU_PID" 2>/dev/null || break
-    # Tight polling early (verbose IOLog scrolls past in seconds), relaxed later.
-    if (( SECONDS < 90 )); then sleep 1; else sleep 5; fi
+    sleep 5
 done
 
 kill "$QEMU_PID" 2>/dev/null || true
