@@ -82,7 +82,7 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     }
     {
         // Debug: dump the resolved kernel base to serial (hex).
-        let mut hexbuf = [b'R', b'I', b'L', b'U', b'-', b'B', b'A', b'S', b'E', b'=', b'0', b'x'];
+        let mut hexbuf = *b"RILU-BASE=0x0000000000000000";
         let mut v = base;
         for i in (0..16).rev() {
             let digit = (v & 0xf) as u8;
