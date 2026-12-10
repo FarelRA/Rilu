@@ -1585,8 +1585,8 @@ fn murky_efi_variable(
                 &raw mut regs,
                 stack_args.as_ptr(),
                 core::mem::size_of_val(&stack_args),
-            )
-        };
+            );
+        }
         match regs.rax {
             0 => {
                 let written = usize::try_from(size).unwrap_or(usize::MAX);
