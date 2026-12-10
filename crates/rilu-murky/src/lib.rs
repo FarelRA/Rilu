@@ -1390,17 +1390,30 @@ impl rilu_pristine::services::EfiBackend for MurkyEfiBackend {
     }
 }
 
-/// NVRAM backend placeholder (IODTNVRAM vtable = E6).
+/// NVRAM backend over the IODTNVRAM entry (`/options` in the
+/// `IODeviceTree` plane, Lilu `kern_nvram.cpp` pattern): variables are
+/// `OSData` properties of that entry, read through the same measured
+/// vtable machinery as the device backend. Writes remain
+/// `UNSUPPORTED` until the `setProperty` slot is measured in the
+/// golden binary (policy gate `rilu.nvram=1` already enforced above).
 #[derive(Debug, Clone, Copy)]
 pub struct MurkyNvramBackend;
 
 impl rilu_pristine::services::NvramBackend for MurkyNvramBackend {
     fn get(
         &self,
-        _name: &str,
-        _out: &mut [u8],
+        name: &str,
+        out: &mut [u8],
     ) -> Result<rilu_pristine::services::BackendRead, rilu_abi::Status> {
-        Err(rilu_abi::Status::UNSUPPORTED)
+        #[cfg(feature = "host-mock")]
+        {
+            let _ = (name, out);
+            Err(rilu_abi::Status::UNSUPPORTED)
+        }
+        #[cfg(not(feature = "host-mock"))]
+        {
+            murky_device_property_inner("IODeviceTree:/options", name, out)
+        }
     }
     fn set(&self, _name: &str, _value: &[u8]) -> Result<(), rilu_abi::Status> {
         Err(rilu_abi::Status::UNSUPPORTED)
