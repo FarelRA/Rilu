@@ -111,6 +111,18 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
                     } else {
                         0
                     };
+                    // Debug: dump entry name + addr for the first few entries.
+                    if walked <= 6 {
+                        let mut namebuf = [0u8; 32];
+                        if mem.read_bytes(current.wrapping_add(16), &mut namebuf).is_ok() {
+                            let nlen = namebuf.iter().position(|&b| b == 0).unwrap_or(32);
+                            if let Some(nm) = namebuf.get(..nlen) {
+                                rilu_murky::serial_write(b"RILU-KENTRY=");
+                                rilu_murky::serial_write(nm);
+                                rilu_murky::serial_write(b"\n");
+                            }
+                        }
+                    }
                     if entry_addr != 0
                         && let Ok(img) = image::parse_image(&mem, entry_addr)
                         && img
