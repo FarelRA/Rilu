@@ -50,6 +50,8 @@ if not any(e.get("BundlePath") == "Rilu.kext" for e in add):
 nv = cfg.setdefault("NVRAM", {}).setdefault("Add", {}).setdefault(
     "7C436110-AB2A-4BBB-A880-0A28C84DAF11", {})
 nv["boot-args"] = "-v keepsyms=1 debug=0x144"
+# Serial console: kernel IOLog/printf to COM1 like efiboot already does.
+cfg.setdefault("Misc", {}).setdefault("Serial", {})["Init"] = True
 with open(path, "wb") as f:
     plistlib.dump(cfg, f)
 PY

@@ -43,6 +43,7 @@ set -- qemu-system-x86_64 \
     -device virtio-rng-pci \
     -device isa-applesmc,osk="$APPLESMC_OSK" \
     -display none \
+    -no-reboot \
     -serial "file:$WORKDIR/serial.log" \
     -monitor "unix:$WORKDIR/monitor.sock,server,nowait" \
     -boot order=dc
@@ -62,7 +63,8 @@ while (( SECONDS < deadline )); do
     if grep -qi "panic" "$WORKDIR/serial.log" 2>/dev/null; then
         result="panic"; break
     fi
-    if python3 - "$WORKDIR/monitor.sock" "$WORKDIR/frame.ppm" <<'PY' 2>/dev/null
+    FRAME="$WORKDIR/frame$((SECONDS % 3)).ppm"
+    if python3 - "$WORKDIR/monitor.sock" "$FRAME" <<'PY' 2>/dev/null
 import socket, sys, time
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.settimeout(5)
@@ -72,7 +74,8 @@ s.sendall(f"screendump {sys.argv[2]}\n".encode())
 time.sleep(0.5)
 PY
     then
-        if command -v tesseract >/dev/null && tesseract "$WORKDIR/frame.ppm" "$WORKDIR/frame" >/dev/null 2>&1; then
+        if command -v tesseract >/dev/null && tesseract "$FRAME" "$WORKDIR/frame" >/dev/null 2>&1; then
+            cp "$WORKDIR/frame.txt" "$WORKDIR/last-frame.txt" 2>/dev/null || true
             if grep -qi "rilu" "$WORKDIR/frame.txt" 2>/dev/null && ! grep -qi "panic" "$WORKDIR/frame.txt"; then
                 result="framebuffer"; break
             fi
