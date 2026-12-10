@@ -224,6 +224,33 @@ pub fn host_api() -> Option<&'static HostApiV1> {
     }
 }
 
+/// Debug (VM evidence): dump `label` + a 16-hex-digit value to serial.
+fn dump_hex(label: &[u8], value: u64) {
+    let mut hexbuf = *b"0000000000000000\n";
+    let mut v = value;
+    for i in (0..16).rev() {
+        let digit = u8::try_from(v & 0xf).unwrap_or(0);
+        let ch = if digit < 10 {
+            b'0'.checked_add(digit).unwrap_or(b'0')
+        } else {
+            b'a'.checked_add(digit.wrapping_sub(10)).unwrap_or(b'a')
+        };
+        if let Some(slot) = hexbuf.get_mut(i) {
+            *slot = ch;
+        }
+        v >>= 4;
+    }
+    rilu_murky::serial_write(label);
+    rilu_murky::serial_write(&hexbuf);
+}
+
+/// Runtime address of the imported `_RILU_HOST_API_V1` (GOT-resolved by
+/// kxld; pure address computation, no dereference).
+#[must_use]
+pub fn host_api_addr() -> u64 {
+    u64::try_from(core::ptr::addr_of!(RILU_HOST_API_V1).expose_provenance()).unwrap_or(0)
+}
+
 /// Backend delegating to the host table (size-checked sub-tables).
 #[derive(Debug)]
 pub struct SysBackend {
@@ -756,6 +783,14 @@ pub fn plugin_kmod_start<P: Plugin>(
     desc: PluginDescriptorV1,
 ) -> i32 {
     rilu_murky::serial_write(b"PLUGIN-START\n");
+    // Debug: binding evidence before any dereference of the host table.
+    let host_addr = host_api_addr();
+    dump_hex(b"PLUGIN-HOSTADDR=0x", host_addr);
+    dump_hex(b"PLUGIN-HOSTQ0=0x", rilu_murky::read_qword(host_addr));
+    dump_hex(
+        b"PLUGIN-HOSTQ1=0x",
+        rilu_murky::read_qword(host_addr.wrapping_add(8)),
+    );
     let Some(host) = host_api() else {
         rilu_murky::serial_write(b"PLUGIN-HOST-MISSING\n");
         rilu_murky::log_str(0, "rilu-plugin: host table missing/incompatible");
