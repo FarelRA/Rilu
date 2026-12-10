@@ -81,27 +81,6 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     if base == 0 {
         return Err(Status::NOT_FOUND);
     }
-    {
-        // Debug: dump the resolved kernel base to serial (hex).
-        let mut hexbuf = *b"RILU-BASE=0x0000000000000000";
-        let mut v = base;
-        for i in (0..16).rev() {
-            let digit = u8::try_from(v & 0xf).unwrap_or(0);
-            let ch = if digit < 10 {
-                b'0'.checked_add(digit).unwrap_or(b'0')
-            } else {
-                b'a'.checked_add(digit.wrapping_sub(10)).unwrap_or(b'a')
-            };
-            if let Some(idx) = 12usize.checked_add(i)
-                && let Some(slot) = hexbuf.get_mut(idx)
-            {
-                *slot = ch;
-            }
-            v >>= 4;
-        }
-        rilu_murky::serial_write(&hexbuf);
-        rilu_murky::serial_write(b"\n");
-    }
     rilu_murky::serial_write(b"RILU-AFTER-KHDR\n");
     // Candidate runtime kernel base from the _kmod list head entry
     // (kernel-owned entry; its address field is the mapped header).
@@ -123,27 +102,6 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
         base = kmod_candidate;
     }
     rilu_murky::serial_write(b"RILU-KMODCAND-OK\n");
-    // Debug: dump first qword at the resolved base (faults here if unmapped).
-    {
-        let dump = rilu_murky::read_qword(base);
-        let mut hexbuf = *b"RILU-DUMP0=0x0000000000000000\n";
-        let mut v = dump;
-        for i in (0..16).rev() {
-            let digit = u8::try_from(v & 0xf).unwrap_or(0);
-            let ch = if digit < 10 {
-                b'0'.checked_add(digit).unwrap_or(b'0')
-            } else {
-                b'a'.checked_add(digit.wrapping_sub(10)).unwrap_or(b'a')
-            };
-            if let Some(idx) = 13usize.checked_add(i)
-                && let Some(slot) = hexbuf.get_mut(idx)
-            {
-                *slot = ch;
-            }
-            v >>= 4;
-        }
-        rilu_murky::serial_write(&hexbuf);
-    }
     rilu_murky::log_str(2, "rilu: phase A parsing kernel image");
     let img = image::parse_image(&mem, base)?;
     rilu_murky::log_str(2, "rilu: phase A image parsed");
@@ -176,6 +134,17 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     };
     rilu_murky::log_str(2, "rilu: phase A symbols loaded");
     rilu_murky::serial_write(b"RILU-SYMBOLS-OK\n");
+    // Self-check: resolve a known kernel symbol and read its first byte.
+    match table.resolve(&img, &["_IOLog"]) {
+        Ok(sym) => {
+            let mut byte = [0u8; 1];
+            match table.read(&mem, &img, &sym, 0, &mut byte) {
+                Ok(()) => rilu_murky::serial_write(b"RILU-SYMBOL-OK\n"),
+                Err(_) => rilu_murky::serial_write(b"RILU-SYMBOL-READFAIL\n"),
+            }
+        }
+        Err(_) => rilu_murky::serial_write(b"RILU-SYMBOL-FAIL\n"),
+    }
     if phasea_limit() <= 2 {
         rilu_murky::log_str(2, "rilu: phase A limited (no kext enumeration)");
         with_host(|state: &mut HostState| {
