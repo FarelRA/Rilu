@@ -1204,7 +1204,6 @@ impl rilu_pristine::services::FileBackend for MurkyFileBackend {
         #[cfg(not(feature = "host-mock"))]
         {
             use rilu_abi::Status;
-            use rilu_pristine::services::BackendRead;
             // Join onto `/` in a bounded stack buffer (policy already
             // bounds the path at 256 bytes and forbids NUL/`..`).
             let mut cpath = [0u8; 258];
@@ -1227,7 +1226,8 @@ impl rilu_pristine::services::FileBackend for MurkyFileBackend {
             let mut vp: *mut c_void = core::ptr::null_mut();
             // SAFETY: cpath is NUL-terminated stack storage for the call;
             // vp receives a looked-up vnode (iocount) or stays null.
-            let err = unsafe { vnode_lookup(cpath.as_ptr().cast::<c_char>(), 0, &mut vp, ctx) };
+            let err =
+                unsafe { vnode_lookup(cpath.as_ptr().cast::<c_char>(), 0, &raw mut vp, ctx) };
             if err != 0 || vp.is_null() {
                 // SAFETY: ctx from vfs_context_create above; released once.
                 unsafe { vfs_context_rele(ctx) };
@@ -1276,7 +1276,9 @@ fn murky_file_read_inner(
     }
     // File is larger than the buffer: count its exact size by chunked
     // reads (bounded scratch, bounded total) and report TooSmall.
-    let mut total = u64::try_from(out.len()).unwrap_or(u64::MAX) + 1;
+    let mut total = u64::try_from(out.len())
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
     let mut scratch: alloc::vec::Vec<u8, KernelAlloc> = alloc::vec::Vec::new_in(KernelAlloc);
     scratch
         .try_reserve_exact(64 * 1024)
