@@ -25,7 +25,7 @@ pub struct Example {
 #[rilu_plugin(
     id = "dev.rilu.plugin.example",
     name = "Example",
-    capabilities = "kernel_patch, symbol_read, boot_args",
+    capabilities = "kernel_patch, symbol_read, boot_args, file_read",
     deps = [
         ("com.apple.driver.AppleIntelKBLGraphics", "20.0.0", ""),
     ],
@@ -60,6 +60,31 @@ impl Plugin for Example {
             ctx.revert_all()?;
             self.patched = false;
             ctx.log_info("PLUGIN-REVERTED");
+        }
+        // File-backend guest proof (M3): a missing path must fail closed
+        // with NOT_FOUND; an existing path must read successfully.
+        let mut buf = [0u8; 64];
+        match ctx.file_read("rilu-definitely-missing-9f3a", &mut buf) {
+            Err(Status::NOT_FOUND) => ctx.log_info("PLUGIN-FILEREAD-MISSING"),
+            Err(_) => ctx.log_info("PLUGIN-FILEREAD-MISSING-WRONGSTATUS"),
+            Ok(_) => ctx.log_info("PLUGIN-FILEREAD-MISSING-UNEXPECTED-OK"),
+        }
+        let mut found = false;
+        for candidate in ["dev/null", "private/etc/hosts", "etc/hosts"] {
+            match ctx.file_read(candidate, &mut buf) {
+                Ok(_) => {
+                    ctx.log_info("PLUGIN-FILEREAD-OK");
+                    found = true;
+                    break;
+                }
+                Err(Status::NOT_FOUND) => {}
+                Err(_) => {
+                    ctx.log_info("PLUGIN-FILEREAD-ERR");
+                }
+            }
+        }
+        if !found {
+            ctx.log_info("PLUGIN-FILEREAD-NOTFOUND-ALL");
         }
         Ok(())
     }
