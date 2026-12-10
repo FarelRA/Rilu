@@ -884,6 +884,7 @@ fn plugin_build(opts: &Opts) -> Result<ExitCode, String> {
                 &identifier,
                 "--executable",
                 &name,
+                "--include-host-library",
             ],
             "plugin plist generate",
         )?;

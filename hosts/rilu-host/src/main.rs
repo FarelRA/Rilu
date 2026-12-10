@@ -353,8 +353,11 @@ fn plist_cmd(args: &[String]) -> Result<ExitCode, String> {
     if args.first().map(String::as_str) != Some("generate") {
         return Err("usage: rilu-host plist generate [--out F] [options]".into());
     }
-    let (_pos, valued, _flags) = parse(&args[1..])?;
+    let (_pos, valued, flags) = parse(&args[1..])?;
     let mut meta = rilu_build::PlistMeta::default();
+    if flags.iter().any(|f| f == "include-host-library") {
+        meta.include_self_library = true;
+    }
     if let Some(v) = valued.get("identifier") {
         meta.identifier = v.clone();
     }
