@@ -105,8 +105,11 @@ jobs:
       - name: Inject Rilu.kext into OpenCore BOOT.img
         run: |
           chmod +x tests/vm/inject.sh tests/vm/manual-test.sh
-          KEXT=$(find "${{ runner.temp }}/kext" -name Rilu.kext -type d | head -n1)
-          test -n "$KEXT" || { echo "Rilu.kext not found in downloaded artifact:"; find "${{ runner.temp }}/kext" | head -n 30; exit 1; }
+          # upload-artifact strips the .kext dir itself; bundle root is
+          # two levels above Contents/MacOS/Rilu in the download.
+          BIN=$(find "${{ runner.temp }}/kext" -path '*/Contents/MacOS/Rilu' -type f | head -n1)
+          test -n "$BIN" || { echo "Rilu executable not found in downloaded artifact:"; find "${{ runner.temp }}/kext" | head -n 30; exit 1; }
+          KEXT=$(dirname "$(dirname "$(dirname "$BIN")")")
           tests/vm/inject.sh \
             "${{ runner.temp }}/longqt/LongQT-OpenCore-v0.7.iso" \
             "$KEXT" \
