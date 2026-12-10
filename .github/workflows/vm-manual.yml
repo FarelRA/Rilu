@@ -17,6 +17,11 @@ on:
         required: false
         default: "600"
         type: string
+      strip_personality:
+        description: "Strip IOKitPersonalities from injected kext (isolation)"
+        required: false
+        default: false
+        type: boolean
       bootargs_extra:
         description: "Extra boot-args appended by inject.sh (e.g. rilu.phasea=0)"
         required: false
@@ -131,7 +136,7 @@ jobs:
           test -n "$BIN" || { echo "Rilu executable not found in downloaded artifact:"; find "${{ runner.temp }}/kext" | head -n 30; exit 1; }
           KEXT=$(dirname "$(dirname "$(dirname "$BIN")")")
           if [ "${{ inputs.inject_rilu }}" = "true" ]; then
-            RILU_MODE="${{ inputs.mode }}" tests/vm/inject.sh \
+            RILU_MODE="${{ inputs.mode }}" STRIP_PERSONALITY="${{ inputs.strip_personality }}" tests/vm/inject.sh \
               "${{ runner.temp }}/longqt/LongQT-OpenCore-v0.7.iso" \
               "$KEXT" \
               "${{ runner.temp }}/BOOT.img"
