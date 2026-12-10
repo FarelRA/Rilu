@@ -63,6 +63,7 @@ pub fn phasea_limit() -> u8 {
 /// Essential failures (`NOT_FOUND` image/symbols, `DISABLED` via
 /// `rilu.off`) propagate; the caller maps them to `KERN_FAILURE` —
 /// except `DISABLED`, which loads inert by design.
+#[allow(clippy::too_many_lines)] // single Phase A sequence; markers aid bring-up
 pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     rilu_murky::serial_write(b"RILU-PHASEA-ENTRY\n");
     rilu_murky::log_str(1, "rilu: phase A starting");
@@ -76,7 +77,7 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     }
     rilu_murky::serial_write(b"RILU-AFTER-BOOTARG\n");
     rilu_murky::log_str(2, "rilu: phase A boot args ok");
-    let base = rilu_murky::kernel_header_addr();
+    let mut base = rilu_murky::kernel_header_addr();
     if base == 0 {
         return Err(Status::NOT_FOUND);
     }
@@ -102,6 +103,26 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
         rilu_murky::serial_write(b"\n");
     }
     rilu_murky::serial_write(b"RILU-AFTER-KHDR\n");
+    // Candidate runtime kernel base from the _kmod list head entry
+    // (kernel-owned entry; its address field is the mapped header).
+    let kmod_candidate = {
+        let head_addr = rilu_murky::kmod_list_head_addr();
+        let mut out = 0u64;
+        if head_addr != 0 {
+            let mut hdr = [0u8; 8];
+            if mem.read_bytes(head_addr, &mut hdr).is_ok() {
+                let first = u64::from_le_bytes(hdr);
+                if first != 0 && mem.read_bytes(first.wrapping_add(156), &mut hdr).is_ok() {
+                    out = u64::from_le_bytes(hdr);
+                }
+            }
+        }
+        out
+    };
+    if kmod_candidate != 0 {
+        base = kmod_candidate;
+    }
+    rilu_murky::serial_write(b"RILU-KMODCAND-OK\n");
     // Debug: dump first qword at the resolved base (faults here if unmapped).
     {
         let dump = rilu_murky::read_qword(base);
