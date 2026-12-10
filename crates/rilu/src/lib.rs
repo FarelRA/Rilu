@@ -763,6 +763,7 @@ unsafe extern "C" fn kmod_start(_ki: *mut KmodInfo, _data: *mut c_void) -> i32 {
             return KERN_SUCCESS;
         }
     }
+    rilu_murky::serial_write(b"RILU-AFTER-IOLOG\n");
     if self_test_alloc().is_none() {
         // SAFETY: IOLog with a string literal is always valid.
         unsafe {
