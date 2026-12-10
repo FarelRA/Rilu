@@ -1393,7 +1393,9 @@ impl rilu_pristine::services::EfiBackend for MurkyEfiBackend {
 /// NVRAM backend over the IODTNVRAM entry (`/options` in the
 /// `IODeviceTree` plane, Lilu `kern_nvram.cpp` pattern): variables are
 /// `OSData` properties of that entry, read through the same measured
-/// vtable machinery as the device backend. Writes remain
+/// vtable machinery as the device backend. Falls back to `/chosen`
+/// (guest evidence: `OpenCore` preloads variables there while
+/// `/options` is unpopulated at Phase B). Writes remain
 /// `UNSUPPORTED` until the `setProperty` slot is measured in the
 /// golden binary (policy gate `rilu.nvram=1` already enforced above).
 #[derive(Debug, Clone, Copy)]
@@ -1412,7 +1414,15 @@ impl rilu_pristine::services::NvramBackend for MurkyNvramBackend {
         }
         #[cfg(not(feature = "host-mock"))]
         {
-            murky_device_property_inner("IODeviceTree:/options", name, out)
+            // /options is the platform source (real HW); /chosen is the
+            // boot preloader's mirror (OpenCore VM evidence: /options
+            // unpopulated at Phase B, /chosen boot-args present).
+            match murky_device_property_inner("IODeviceTree:/options", name, out) {
+                Err(rilu_abi::Status::NOT_FOUND) => {
+                    murky_device_property_inner("IODeviceTree:/chosen", name, out)
+                }
+                other => other,
+            }
         }
     }
     fn set(&self, _name: &str, _value: &[u8]) -> Result<(), rilu_abi::Status> {
