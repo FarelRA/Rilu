@@ -99,7 +99,7 @@ pub struct ImageInfo {
     pub segments: Vec<Segment, KernelAlloc>,
     /// Symbol table location, when present.
     pub symtab: Option<SymtabLoc>,
-    /// Mach-O filetype (0xC = MH_FILESET kernel collection).
+    /// Mach-O filetype (`0xC` = `MH_FILESET` kernel collection).
     pub filetype: u32,
 }
 
@@ -326,7 +326,7 @@ impl ImageInfo {
     }
 
     /// Kernel-collection inner kernel address: the `__TEXT_EXEC` segment
-    /// vmaddr of an MH_FILESET outer header (Lilu `kcGetRunningAddresses`
+    /// vmaddr of an `MH_FILESET` outer header (Lilu `kcGetRunningAddresses`
     /// technique). `None` for non-collection images.
     #[must_use]
     pub fn inner_kernel_addr(&self) -> Option<u64> {

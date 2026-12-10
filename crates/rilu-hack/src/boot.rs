@@ -155,13 +155,13 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     rilu_murky::serial_write(b"RILU-IMAGE-OK\n");
     // Kernel collection: outer MH_FILESET header has a stripped symtab;
     // the inner kernel (at __TEXT_EXEC vmaddr) carries the real one.
-    if img.symtab.is_none() || img.symtab.is_some_and(|loc| loc.nsyms == 0) {
-        if let Some(inner_addr) = img.inner_kernel_addr() {
-            rilu_murky::serial_write(b"RILU-KC-INNER\n");
-            if let Ok(inner) = image::parse_image(&mem, inner_addr) {
-                rilu_murky::serial_write(b"RILU-KC-INNER-OK\n");
-                img = inner;
-            }
+    if img.symtab.is_none_or(|loc| loc.nsyms == 0)
+        && let Some(inner_addr) = img.inner_kernel_addr()
+    {
+        rilu_murky::serial_write(b"RILU-KC-INNER\n");
+        if let Ok(inner) = image::parse_image(&mem, inner_addr) {
+            rilu_murky::serial_write(b"RILU-KC-INNER-OK\n");
+            img = inner;
         }
     }
     if phasea_limit() <= 1 {
