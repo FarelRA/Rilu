@@ -743,6 +743,9 @@ fn self_test_alloc() -> Option<usize> {
 }
 
 unsafe extern "C" fn kmod_start(_ki: *mut KmodInfo, _data: *mut c_void) -> i32 {
+    // Serial marker: the VM test's primary evidence channel (framebuffer
+    // IOLog scrolls away; COM1 is captured verbatim by the harness).
+    rilu_murky::serial_write(b"\nRILU-START\n");
     // SAFETY: IOLog with a string literal is always valid.
     unsafe {
         IOLog(c"rilu: loaded\n".as_ptr());
@@ -771,6 +774,7 @@ unsafe extern "C" fn kmod_start(_ki: *mut KmodInfo, _data: *mut c_void) -> i32 {
     // disables patching but loads inert for observability.
     match rilu_hack::boot::phase_a(rilu_murky::KernelMemory) {
         Ok(()) => {
+            rilu_murky::serial_write(b"RILU-PHASEA-OK\n");
             match rilu_hack::boot::schedule_phase_b() {
                 Ok(()) => {}
                 Err(e) => {
@@ -787,6 +791,7 @@ unsafe extern "C" fn kmod_start(_ki: *mut KmodInfo, _data: *mut c_void) -> i32 {
         }
         Err(rilu_abi::Status::DISABLED) => KERN_SUCCESS,
         Err(e) => {
+            rilu_murky::serial_write(b"RILU-PHASEA-FAIL\n");
             // SAFETY: IOLog with a string literal is always valid.
             unsafe {
                 IOLog(

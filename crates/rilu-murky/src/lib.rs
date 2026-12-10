@@ -1107,3 +1107,34 @@ pub fn call_kext_unloaded_callback(addr: u64, token: u32, kext_id: u64) -> rilu_
     // SAFETY: caller contract on `addr`.
     unsafe { f(token, kext_id) }
 }
+
+// ---- COM1 serial marker (VM evidence channel) --------------------------------
+
+/// Write bytes to COM1 (0x3f8) if the UART is present.
+/// No-op on host-mock and non-`x86_64` hosts (the kext target is `x86_64`).
+pub fn serial_write(bytes: &[u8]) {
+    #[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+    {
+        // SAFETY: port I/O to the well-known COM1 base; THR-empty polling
+        // via LSR guarantees we never write over unread data. Bounded spins.
+        unsafe {
+            for &b in bytes {
+                let mut spins = 0u32;
+                loop {
+                    let lsr: u32;
+                    core::arch::asm!("in al, dx", in("dx") 0x3fd_u16, out("eax") lsr, options(nomem, nostack));
+                    if lsr & 0x20 != 0 || spins > 100_000 {
+                        break;
+                    }
+                    core::hint::spin_loop();
+                    spins = spins.wrapping_add(1);
+                }
+                core::arch::asm!("out dx, al", in("dx") 0x3f8_u16, in("eax") u32::from(b), options(nomem, nostack));
+            }
+        }
+    }
+    #[cfg(not(all(not(feature = "host-mock"), target_arch = "x86_64")))]
+    {
+        let _ = bytes;
+    }
+}
