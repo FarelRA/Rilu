@@ -1,3 +1,12 @@
 # golden/
 
-Calibrated Mach-O fixtures (see `../README.md`): real Lilu 1.7.2 x86_64 slice (must pass the audit) and LLD preview (must fail). Populated at M0 with SHA-256 provenance.
+Calibrated Mach-O fixtures (see `../README.md`). Hard gate: no skip path in
+CI (`hosts/rilu-host/tests/golden.rs` fails if a fixture is missing).
+
+| File | Contents | SHA-256 |
+|---|---|---|
+| `Lilu-1.7.2-x86_64` | Real Lilu 1.7.2 x86_64 slice (must pass the structural audit; 392 undefined symbols). Source: official Lilu 1.7.2 release bundle. Lilu is BSD-3-Clause (see `THIRD_PARTY_NOTICES.md`). | `ff98508b40a1eb5fb477029db8886412520f8e39965279ea331c99e3d2e3b274` |
+| `lld-preview-x86_64` | LLD `-bundle` preview of the `rilu` crate built on Linux (must FAIL: `MH_BUNDLE` filetype, `LC_DYSYMTAB.nextrel = 0`). Regenerate: `cargo xtask build-kext --preview`, then copy `dist/preview/Rilu` here. | `e55ba0594f15c75311291e4e89cdfb0ec98499afd00724c33934a2360d1f6713` |
+
+Regeneration note: the preview hash changes with toolchain/code; update the
+hash above in the same commit whenever it is regenerated.

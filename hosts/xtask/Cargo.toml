@@ -1,0 +1,22 @@
+[package]
+name = "xtask"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Single entry point for Rilu build/release tasks (cargo xtask <verb>)"
+
+[[bin]]
+name = "xtask"
+path = "src/main.rs"
+
+[dependencies]
+rilu-build = { path = "../rilu-build" }
+
+[features]
+default = []
+
+[lints]
+workspace = true

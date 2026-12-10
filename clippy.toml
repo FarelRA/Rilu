@@ -1,0 +1,4 @@
+# Clippy configuration. Kernel-crate restrictions (deny unwrap/panic/indexing/…)
+# live in [workspace.lints] in the root Cargo.toml; host-only tools opt out
+# there with documented crate-level allows.
+avoid-breaking-exported-api = false

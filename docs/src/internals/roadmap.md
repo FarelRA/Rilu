@@ -33,18 +33,18 @@ runner, with the ABI skeleton frozen.
 
 ### Work
 
-- [ ] Workspace, toolchain pin, profiles, lints, `deny.toml`, `rustfmt`, `clippy`.
-- [ ] `targets/x86_64-apple-kext.json` finalized and checked in.
-- [ ] `rilu-abi` with `KmodInfo`, `HostApiV1`, `PluginDescriptorV1`, `Status`, `StrRef`,
+- [x] Workspace, toolchain pin, profiles, lints, `deny.toml`, `rustfmt`, `clippy`.
+- [x] `targets/x86_64-apple-kext.json` finalized and checked in.
+- [x] `rilu-abi` with `KmodInfo`, `HostApiV1`, `PluginDescriptorV1`, `Status`, `StrRef`,
       `SliceRef`, const asserts, C oracle.
-- [ ] `rilu-host macho audit` parser and CLI (thin/fat, load commands, sections, symbols,
-      dysymtab, filetype, instruction scan hook).
-- [ ] `xtask build-kext`, `audit-kext`, `package`, `abi-check`.
-- [ ] `macos-26-intel` GitHub workflow that builds the spike, links with `ld64`, audits,
+- [x] `rilu-host macho audit` parser and CLI (thin/fat, load commands, sections, symbols,
+      dysymtab, filetype, CFG-aware instruction scan).
+- [x] `xtask build-kext`, `audit-kext`, `package`, `abi-check`, `new-plugin`, `fuzz-smoke`.
+- [x] `macos-26-intel` GitHub workflow that builds the spike, links with `ld64`, audits,
       and uploads.
-- [ ] Linker spike: settle the exact `ld64 -kext` flags, `LC_UUID`, `strip`, `codesign`.
-- [ ] Golden fixtures: real Lilu 1.7.2 x86_64 slice (pass), LLD preview (fail).
-- [ ] Feasibility-spike checks converted into reproducible CI checks.
+- [x] Linker spike: settle the exact `ld64 -kext` flags, `LC_UUID`, `strip`, `codesign`.
+- [x] Golden fixtures: real Lilu 1.7.2 x86_64 slice (pass), LLD preview (fail).
+- [x] Feasibility-spike checks converted into reproducible CI checks.
 
 ### Exit criteria
 
@@ -273,7 +273,7 @@ it is excluded from the v1 total above.
 
 | ID | Experiment | Milestone | Decision |
 |---|---|---|---|
-| E1 | `ld64 -kext` minimal link; inspect filetype/relocs/symbols | M0 | exact flags |
+| E1 | `ld64 -kext` minimal link; inspect filetype/relocs/symbols | M0 | settled: `-kext -all_load -dead_strip -undefined dynamic_lookup -u _kmod_info -u _RILU_HOST_API_V1`, objects extracted from the Rust archive first; no `-uuid` flag (ld64 derives `LC_UUID`, double-build gate proves reproducibility); result `MH_KEXT_BUNDLE`, `NOUNDEFS|DYLDLINK|TWOLEVEL`, `nextrel=17` (M0 skeleton) |
 | E2 | pure kmod without IOKit personality stays loaded on Tahoe? | M1 (non-blocking) | may simplify later minor; v1 ships personality regardless |
 | E3 | `mp_cpus_call` resolvable from a kext on 12–26? | M1 | rendezvous or fallback |
 | E4 | one-shot `thread_call` Phase B timing on Tahoe (no console hook in v1) | M1 | Phase B trigger (`PHASE_A_DONE`/`PHASE_B_STARTED`) |
@@ -282,7 +282,7 @@ it is excluded from the v1 total above.
 | E7 | `kern_os_malloc` alignment guarantee | M1 | direct or over-aligned allocator |
 | E8 | `OSBundleLibraries` versions for Tahoe + older | M0 | plist baseline |
 | E9 | user patch ordering vs exec on Tahoe | M3b/ABI 1.1 (post-v1) | MAC/kauth hook choice — only if scheduled |
-| E10 | `ld -kext` + `strip -S -x` preserves `nextrel`/symbols | M0 | strip recipe |
+| E10 | `ld -kext` + `strip -S -x` preserves `nextrel`/symbols | M0 | proven: CI strips then re-audits `nextrel>0`, symbols and imports survive |
 
 Each experiment closes with a decision recorded in the ADR log (and, where it changes an
 accepted decision, a superseding ADR).

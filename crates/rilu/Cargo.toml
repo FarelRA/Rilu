@@ -1,0 +1,22 @@
+[package]
+name = "rilu"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Rilu host kext entry glue: kmod_info, RILU_HOST_API_V1, panic handler, allocator"
+
+[lib]
+crate-type = ["staticlib"]
+path = "src/lib.rs"
+
+[dependencies]
+rilu-abi = { path = "../rilu-abi" }
+rilu-murky = { path = "../rilu-murky" }
+
+[features]
+default = []
+
+[lints]
+workspace = true

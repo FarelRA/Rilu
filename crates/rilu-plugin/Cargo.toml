@@ -1,0 +1,19 @@
+[package]
+name = "rilu-plugin"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Safe plugin SDK for Rilu: Plugin trait and Context"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+
+[features]
+default = []
+
+[lints]
+workspace = true

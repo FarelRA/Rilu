@@ -1,0 +1,79 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# NOTE (M0): actions are pinned by major-version tag for the skeleton CI;
+# full-SHA pinning for every action/tool is a release gate (see
+# docs/src/guide/testing-and-ci.md §9.1 and the zizmor job added with M4
+# hardening). Toolchains themselves are pinned exactly below.
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rilu
+        with:
+          toolchains: "1.100.1"
+      - run: cargo +1.100.1 fmt --all --check
+      - run: cargo +1.100.1 clippy --workspace --all-targets --all-features -- -D warnings
+      - name: Host tests (kernel entry crate cannot link on the host; golden gate included)
+        run: cargo +1.100.1 test --workspace --exclude rilu
+      - run: cargo +1.100.1 test --workspace --doc --exclude rilu
+      - name: ABI snapshot + C oracle
+        run: cargo +1.100.1 run -p xtask -- abi-check
+
+  kext:
+    runs-on: ${{ vars.KEXT_RUNNER || 'macos-26-intel' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rilu
+        with:
+          toolchains: "1.100.1 nightly-2026-12-06"
+      - name: Record pinned Xcode (deterministic ld64; M0 experiment E1/E8)
+        run: |
+          echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
+          xcodebuild -version || true
+          xcrun --sdk macosx ld -version || true
+      - name: Build + link + audit (Apple ld64 -kext)
+        run: cargo +1.100.1 run -p xtask -- build-kext
+      - name: Reproducibility double-build (unsigned, pre-sign form)
+        run: |
+          FIRST=$(shasum -a 256 dist/Rilu.kext/Contents/MacOS/Rilu | cut -d' ' -f1)
+          cargo +1.100.1 run -p xtask -- build-kext
+          SECOND=$(shasum -a 256 dist/Rilu.kext/Contents/MacOS/Rilu | cut -d' ' -f1)
+          echo "first=$FIRST second=$SECOND"
+          test "$FIRST" = "$SECOND"
+      - name: ABI check
+        run: cargo +1.100.1 run -p xtask -- abi-check
+      - name: Package (unsigned)
+        run: cargo +1.100.1 run -p xtask -- package --unsigned
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rilu-${{ github.sha }}
+          path: |
+            dist/Rilu.kext
+            dist/package
+
+  fuzz-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rilu
+        with:
+          toolchains: "nightly-2026-12-06"
+      - name: Install pinned cargo-fuzz 0.13.2
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
+      - run: cargo +1.100.1 run -p xtask -- fuzz-smoke --seconds 60

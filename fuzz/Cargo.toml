@@ -1,0 +1,27 @@
+# Fuzz workspace (separate from the main workspace, excluded there).
+# Tool pinned: cargo-fuzz 0.13.2, nightly-2026-12-06.
+[workspace]
+
+[package]
+name = "rilu-fuzz"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+rilu-host = { path = "../hosts/rilu-host" }
+rilu-pristine = { path = "../crates/rilu-pristine" }
+
+[[bin]]
+name = "macho_parse"
+path = "fuzz_targets/macho_parse.rs"
+
+[[bin]]
+name = "boot_args"
+path = "fuzz_targets/boot_args.rs"

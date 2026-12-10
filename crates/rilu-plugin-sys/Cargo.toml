@@ -1,0 +1,19 @@
+[package]
+name = "rilu-plugin-sys"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Plugin entry glue: export_kext!, statics, shims, PluginCell (mechanical unsafe only)"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+
+[features]
+default = []
+
+[lints]
+workspace = true
