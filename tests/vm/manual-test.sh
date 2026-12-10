@@ -102,6 +102,10 @@ grep -qx "PLUGIN-FILEREAD-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # (logged verbatim by the plugin from on_kext_loaded) + nonzero-UUID marker.
 grep -qE "^(com\.apple\.(driver\.AppleACPIPlatform|iokit\.IOPCIFamily|filesystems\.apfs))$" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "PLUGIN-KEVT-UUIDNZ" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# Device backend: /efi firmware-vendor hit (OK or TooSmall-as-BIG) and
+# missing-key NOT_FOUND (exact line; WRONGSTATUS variants must not pass).
+grep -qE "PLUGIN-DEV-(OK|BIG)" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+grep -qx "PLUGIN-DEV-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 if [[ -z "$result" && "$proof" == "1" ]]; then
     result="serial"
 elif [[ -z "$result" ]] && grep -q "RILU-START" "$WORKDIR/serial.log" 2>/dev/null; then

@@ -51,9 +51,10 @@ fn output(cmd: &mut Command, what: &str) -> Result<String, String> {
         .map_err(|e| format!("{what}: failed to spawn: {e}"))?;
     if !out.status.success() {
         return Err(format!(
-            "{what}: exited with {}: {}",
+            "{what}: exited with {} (stderr: {}; stdout: {})",
             out.status,
-            String::from_utf8_lossy(&out.stderr)
+            String::from_utf8_lossy(&out.stderr).trim(),
+            String::from_utf8_lossy(&out.stdout).trim()
         ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())

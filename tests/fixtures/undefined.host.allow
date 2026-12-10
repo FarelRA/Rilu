@@ -34,6 +34,12 @@ _IOSimpleLockAlloc
 _IOSimpleLockLock
 _IOSimpleLockUnlock
 _IOSimpleLockFree
+# Device backend (M3/E6): IOKit IORegistryEntry::fromPath + plane globals
+# (iokit/IOKit/IORegistryEntry.h; slots measured in golden Lilu disasm)
+__ZN15IORegistryEntry8fromPathEPKcPK15IORegistryPlanePcPiPS_
+__ZN6OSData9withBytesEPKvj
+_gIOServicePlane
+_gIODTPlane
 # File backend (M3): bsd/sys/vnode.h + bsd/sys/uio.h + bsd/vfs/kpi_vfs.c
 # (Lilu kern_file.cpp pattern; VNOP_READ is the exported KPI dispatcher)
 _vnode_lookup
