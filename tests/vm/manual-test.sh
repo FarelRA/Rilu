@@ -85,7 +85,8 @@ PY
         fi
     fi
     kill -0 "$QEMU_PID" 2>/dev/null || break
-    sleep 3
+    # Tight polling early (verbose IOLog scrolls past in seconds), relaxed later.
+    if (( SECONDS < 90 )); then sleep 1; else sleep 5; fi
 done
 
 kill "$QEMU_PID" 2>/dev/null || true
