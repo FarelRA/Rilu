@@ -1394,7 +1394,7 @@ impl rilu_pristine::services::EfiBackend for MurkyEfiBackend {
 /// `IODeviceTree` plane, Lilu `kern_nvram.cpp` pattern): variables are
 /// `OSData` properties of that entry, read through the same measured
 /// vtable machinery as the device backend. Falls back to `/chosen`
-/// (guest evidence: OpenCore preloads variables there while
+/// (guest evidence: `OpenCore` preloads variables there while
 /// `/options` is unpopulated at Phase B). Writes remain
 /// `UNSUPPORTED` until the `setProperty` slot is measured in the
 /// golden binary (policy gate `rilu.nvram=1` already enforced above).
