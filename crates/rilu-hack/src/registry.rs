@@ -289,7 +289,6 @@ pub fn register(desc: PluginDescriptorV1) -> RegisterOutcome {
         token: 0,
         granted: 0,
     };
-    rilu_murky::serial_write(b"REG-ENTRY\n");
     if desc.validate_scalars().is_error() {
         return fail(desc.validate_scalars());
     }
@@ -417,7 +416,6 @@ pub fn register(desc: PluginDescriptorV1) -> RegisterOutcome {
         Err(e) => return fail(e),
     };
 
-    rilu_murky::serial_write(b"REG-VALIDATED\n");
     // Deliveries, outside the lock. Registration-time failures roll back.
     if boot::is_phase_a_done()
         && let Err(e) = deliver_status_callback(

@@ -224,33 +224,6 @@ pub fn host_api() -> Option<&'static HostApiV1> {
     }
 }
 
-/// Debug (VM evidence): dump `label` + a 16-hex-digit value to serial.
-fn dump_hex(label: &[u8], value: u64) {
-    let mut hexbuf = *b"0000000000000000\n";
-    let mut v = value;
-    for i in (0..16).rev() {
-        let digit = u8::try_from(v & 0xf).unwrap_or(0);
-        let ch = if digit < 10 {
-            b'0'.checked_add(digit).unwrap_or(b'0')
-        } else {
-            b'a'.checked_add(digit.wrapping_sub(10)).unwrap_or(b'a')
-        };
-        if let Some(slot) = hexbuf.get_mut(i) {
-            *slot = ch;
-        }
-        v >>= 4;
-    }
-    rilu_murky::serial_write(label);
-    rilu_murky::serial_write(&hexbuf);
-}
-
-/// Runtime address of the imported `_RILU_HOST_API_V1` (GOT-resolved by
-/// kxld; pure address computation, no dereference).
-#[must_use]
-pub fn host_api_addr() -> u64 {
-    u64::try_from(core::ptr::addr_of!(RILU_HOST_API_V1).expose_provenance()).unwrap_or(0)
-}
-
 /// Backend delegating to the host table (size-checked sub-tables).
 #[derive(Debug)]
 pub struct SysBackend {
@@ -664,20 +637,14 @@ fn err_status(result: Result<(), Status>) -> Status {
 
 /// Shim: `on_patcher_ready`.
 pub fn shim_patcher_ready<P: Plugin>(cell: &'static PluginCell<P>, token: u32) -> Status {
-    rilu_murky::serial_write(b"PLUGIN-CALLBACK-READY\n");
     let backend = backend_for_token(token);
-    let st = err_status(cell.with_plugin(&backend, P::on_patcher_ready));
-    rilu_murky::serial_write(b"PLUGIN-CALLBACK-DONE\n");
-    st
+    err_status(cell.with_plugin(&backend, P::on_patcher_ready))
 }
 
 /// Shim: `on_user_ready`.
 pub fn shim_user_ready<P: Plugin>(cell: &'static PluginCell<P>, token: u32) -> Status {
-    rilu_murky::serial_write(b"PLUGIN-CALLBACK-USERREADY\n");
     let backend = backend_for_token(token);
-    let st = err_status(cell.with_plugin(&backend, P::on_user_ready));
-    rilu_murky::serial_write(b"PLUGIN-CALLBACK-USERREADY-DONE\n");
-    st
+    err_status(cell.with_plugin(&backend, P::on_user_ready))
 }
 
 /// Shim: `on_stop` (exactly once; host enforces too).
@@ -783,20 +750,10 @@ pub fn plugin_kmod_start<P: Plugin>(
     desc: PluginDescriptorV1,
 ) -> i32 {
     rilu_murky::serial_write(b"PLUGIN-START\n");
-    // Debug: binding evidence before any dereference of the host table.
-    let host_addr = host_api_addr();
-    dump_hex(b"PLUGIN-HOSTADDR=0x", host_addr);
-    dump_hex(b"PLUGIN-HOSTQ0=0x", rilu_murky::read_qword(host_addr));
-    dump_hex(
-        b"PLUGIN-HOSTQ1=0x",
-        rilu_murky::read_qword(host_addr.wrapping_add(8)),
-    );
     let Some(host) = host_api() else {
-        rilu_murky::serial_write(b"PLUGIN-HOST-MISSING\n");
         rilu_murky::log_str(0, "rilu-plugin: host table missing/incompatible");
         return rilu_abi::KERN_FAILURE;
     };
-    rilu_murky::serial_write(b"PLUGIN-HOST-OK\n");
     // SAFETY: single-threaded load path, before register (see DescriptorCell::fill).
     unsafe { desc_cell.fill(desc) };
     let mut out = rilu_abi::RegisterResultV1 {
@@ -806,10 +763,8 @@ pub fn plugin_kmod_start<P: Plugin>(
         host_version: 0,
         host_abi: rilu_abi::AbiVersion { major: 0, minor: 0 },
     };
-    rilu_murky::serial_write(b"PLUGIN-PREREGISTER\n");
     // SAFETY: host.register per ABI signature; desc_cell lives in __DATA.
     let st = unsafe { (host.register)(desc_cell.as_ptr(), core::ptr::addr_of_mut!(out)) };
-    rilu_murky::serial_write(b"PLUGIN-POSTREGISTER\n");
     match st {
         Status::OK => {
             rilu_murky::serial_write(b"PLUGIN-REGISTERED\n");
