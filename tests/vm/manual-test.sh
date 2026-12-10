@@ -93,15 +93,16 @@ kill "$QEMU_PID" 2>/dev/null || true
 wait "$QEMU_PID" 2>/dev/null || true
 
 # QEMU file-chardev buffers serial output until exit: re-check markers now.
-if [[ -z "$result" ]] && grep -q "RILU-PHASEA-OK" "$WORKDIR/serial.log" 2>/dev/null
-    && grep -q "PLUGIN-REVERTED" "$WORKDIR/serial.log" 2>/dev/null; then
+if [[ -z "$result" ]] && grep -q "RILU-PHASEA-OK" "$WORKDIR/serial.log" 2>/dev/null &&
+    grep -q "PLUGIN-REVERTED" "$WORKDIR/serial.log" 2>/dev/null; then
     result="serial"
 elif [[ -z "$result" ]] && grep -q "RILU-START" "$WORKDIR/serial.log" 2>/dev/null; then
     result="started-only"
 fi
 
 case "$result" in
-    serial) echo "PASS: 'rilu: loaded' in serial log" ;;
+    serial) echo "PASS: serial shows RILU markers" ;;
+    started-only) echo "FAIL: kmod_start ran but Phase A/plugin proof incomplete (see serial markers)" >&2; grep -a "RILU-\|PLUGIN-" "$WORKDIR/serial.log" >&2 || true; exit 1 ;;
     framebuffer) echo "PASS: Rilu activity on framebuffer (OCR)" ;;
     panic) echo "FAIL: kernel panic detected" >&2; tail -n 50 "$WORKDIR/serial.log" >&2 || true; exit 1 ;;
     *) echo "FAIL: no Rilu evidence within ${TIMEOUT}s" >&2
