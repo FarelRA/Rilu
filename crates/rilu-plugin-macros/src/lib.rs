@@ -264,8 +264,8 @@ fn expand(
                 abi: ::rilu_plugin::AbiVersion { major: 1, minor: 0 },
                 flags: #flags,
                 reserved: 0,
-                identifier: ::rilu_plugin::StrRef { ptr: #ident.as_ptr(), len: #ident.len() as u64 },
-                min_version: ::rilu_plugin::StrRef { ptr: #minv.as_ptr(), len: #minv.len() as u64 },
+                identifier: ::rilu_plugin::StrRef { ptr: if #ident.is_empty() { ::core::ptr::null() } else { #ident.as_ptr() }, len: #ident.len() as u64 },
+                min_version: ::rilu_plugin::StrRef { ptr: if #minv.is_empty() { ::core::ptr::null() } else { #minv.as_ptr() }, len: #minv.len() as u64 },
                 uuid: #uuid,
             }
         }
@@ -273,7 +273,7 @@ fn expand(
     let dep_count = deps.len();
     let disable_items = disable_args.iter().map(|a| {
         quote! {
-            ::rilu_plugin::StrRef { ptr: #a.as_ptr(), len: #a.len() as u64 }
+            ::rilu_plugin::StrRef { ptr: if #a.is_empty() { ::core::ptr::null() } else { #a.as_ptr() }, len: #a.len() as u64 }
         }
     });
     let disable_count = disable_args.len();
