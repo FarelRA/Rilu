@@ -1,0 +1,103 @@
+name: VM manual test
+
+# Manual (workflow_dispatch) macOS KVM boot test. NOT a PR gate: it needs
+# a user-supplied OpenCore+macOS disk image (repo variable
+# MACOS_IMAGE_URL) because Rilu cannot download macOS media in CI.
+# Fast path: image cached by URL hash; per-run state is a qcow2 overlay.
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_url:
+        description: "Override MACOS_IMAGE_URL (qcow2 OpenCore+macOS disk)"
+        required: false
+        default: ""
+      timeout_seconds:
+        description: "Guest boot timeout"
+        required: false
+        default: "600"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ vars.KEXT_RUNNER || 'macos-26-intel' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rilu
+        with:
+          toolchains: "1.100.1 nightly-2026-12-06"
+      - name: Record pinned Xcode
+        run: echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
+      - run: cargo +1.100.1 run -p xtask -- build-kext
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Rilu-kext-${{ github.sha }}
+          path: dist/Rilu.kext
+
+  vm:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Require the macOS disk image input
+        run: |
+          URL="${{ inputs.image_url || vars.MACOS_IMAGE_URL }}"
+          if [ -z "$URL" ]; then
+            echo "::error::No macOS disk image configured. Set repo variable MACOS_IMAGE_URL (or pass image_url) to a qcow2 OpenCore+macOS disk you legally obtained. See tests/vm/README.md."
+            exit 1
+          fi
+          echo "MACOS_IMAGE_URL=$URL" >> "$GITHUB_ENV"
+          echo "IMAGE_KEY=$(echo -n "$URL" | sha256sum | cut -c1-16)" >> "$GITHUB_ENV"
+      - name: Check KVM (fail fast)
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::/dev/kvm absent on this runner; nested virtualization unavailable. Use a self-hosted runner with KVM, or set ALLOW_TCG=1 via workflow input edits."
+            exit 1
+          fi
+          ls -l /dev/kvm
+      - name: Cache macOS disk image
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/macos-disk
+          key: macos-disk-${{ env.IMAGE_KEY }}
+      - name: Fetch image (cached after first run)
+        run: |
+          mkdir -p "${{ runner.temp }}/macos-disk"
+          IMG="${{ runner.temp }}/macos-disk/disk.qcow2"
+          if [ ! -f "$IMG" ]; then
+            echo "downloading macOS disk image (first run only)..."
+            curl -fL --retry 3 -o "$IMG" "$MACOS_IMAGE_URL"
+          fi
+          ls -lh "$IMG"
+          echo "MACOS_DISK=$IMG" >> "$GITHUB_ENV"
+      - name: Install QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 qemu-utils
+      - uses: actions/download-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Rilu-kext-${{ github.sha }}
+          path: ${{ runner.temp }}/kext
+      - name: Boot guest and assert (serial log)
+        env:
+          VM_TIMEOUT: ${{ inputs.timeout_seconds }}
+          RILU_KEXT: ${{ runner.temp }}/kext/Rilu.kext
+        run: |
+          chmod +x tests/vm/manual-test.sh
+          sudo -n true || true
+          tests/vm/manual-test.sh
+      - name: Upload serial log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: vm-serial-${{ github.sha }}
+          path: /tmp/rilu-vm-manual/serial.log
+          if-no-files-found: warn
