@@ -64,6 +64,8 @@ pub fn phasea_limit() -> u8 {
 /// `rilu.off`) propagate; the caller maps them to `KERN_FAILURE` —
 /// except `DISABLED`, which loads inert by design.
 #[allow(clippy::too_many_lines)] // single Phase A sequence; markers aid bring-up
+#[allow(clippy::integer_division)] // debug decimal dump only
+#[allow(clippy::modulo_arithmetic)]
 pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     rilu_murky::serial_write(b"RILU-PHASEA-ENTRY\n");
     rilu_murky::log_str(1, "rilu: phase A starting");
@@ -134,6 +136,35 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     };
     rilu_murky::log_str(2, "rilu: phase A symbols loaded");
     rilu_murky::serial_write(b"RILU-SYMBOLS-OK\n");
+    // Debug: symtab shape (count + first defined names) for resolve failures.
+    {
+        let mut shown = 0u32;
+        for entry in &table.entries {
+            if shown >= 3 {
+                break;
+            }
+            if entry.sect != 0 {
+                rilu_murky::serial_write(b"RILU-SYMNAME=");
+                rilu_murky::serial_write(&entry.name);
+                rilu_murky::serial_write(b"\n");
+                shown = shown.saturating_add(1);
+            }
+        }
+        let mut count = [0u8; 16];
+        let mut v = u64::try_from(table.entries.len()).unwrap_or(0);
+        let mut pos = 16usize;
+        while pos > 0 {
+            pos = pos.saturating_sub(1);
+            let digit = u8::try_from(v % 10).unwrap_or(0);
+            if let Some(slot) = count.get_mut(pos) {
+                *slot = b'0'.checked_add(digit).unwrap_or(b'0');
+            }
+            v /= 10;
+        }
+        rilu_murky::serial_write(b"RILU-SYMCOUNT=");
+        rilu_murky::serial_write(&count);
+        rilu_murky::serial_write(b"\n");
+    }
     // Self-check: resolve a known kernel symbol and read its first byte.
     match table.resolve(&img, &["_panic", "_version", "_IOLog"]) {
         Ok(sym) => {
