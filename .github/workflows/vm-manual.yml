@@ -22,6 +22,12 @@ on:
         required: false
         default: true
         type: boolean
+      mode:
+        description: "inject | keep-lilu | config-only (disable Lilu, no Rilu entry)"
+        required: false
+        default: "inject"
+        type: choice
+        options: [inject, keep-lilu, config-only]
 
 permissions:
   contents: read
@@ -118,7 +124,7 @@ jobs:
           test -n "$BIN" || { echo "Rilu executable not found in downloaded artifact:"; find "${{ runner.temp }}/kext" | head -n 30; exit 1; }
           KEXT=$(dirname "$(dirname "$(dirname "$BIN")")")
           if [ "${{ inputs.inject_rilu }}" = "true" ]; then
-            tests/vm/inject.sh \
+            RILU_MODE="${{ inputs.mode }}" tests/vm/inject.sh \
               "${{ runner.temp }}/longqt/LongQT-OpenCore-v0.7.iso" \
               "$KEXT" \
               "${{ runner.temp }}/BOOT.img"
