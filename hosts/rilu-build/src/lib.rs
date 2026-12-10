@@ -26,6 +26,9 @@ pub struct PlistMeta {
     pub provider_class: String,
     /// `IOClass` for the personality (`RiluService` for the host kext).
     pub io_class: String,
+    /// Whether to declare `dev.rilu.Rilu` in `OSBundleLibraries_x86_64`.
+    /// Plugins need it; the host bundle itself must not list itself.
+    pub include_self_library: bool,
 }
 
 impl Default for PlistMeta {
@@ -36,6 +39,7 @@ impl Default for PlistMeta {
             version: "1.0.0".to_string(),
             provider_class: "IOResources".to_string(),
             io_class: "RiluService".to_string(),
+            include_self_library: false,
         }
     }
 }
@@ -60,6 +64,10 @@ const KPI_BUNDLES: &[&str] = &[
 #[must_use]
 pub fn render_plist(meta: &PlistMeta) -> String {
     let mut libs = String::new();
+    if meta.include_self_library {
+        use std::fmt::Write as _;
+        let _ = writeln!(libs, "\t\t<key>dev.rilu.Rilu</key><string>1.0.0</string>");
+    }
     for bundle in KPI_BUNDLES {
         use std::fmt::Write as _;
         let _ = writeln!(libs, "\t\t<key>{bundle}</key><string>10.0.0</string>");
@@ -77,7 +85,7 @@ pub fn render_plist(meta: &PlistMeta) -> String {
 \t<key>OSBundleCompatibleVersion</key><string>1.0.0</string>\n\
 \t<key>OSBundleRequired</key><string>Root</string>\n\
 \t<key>OSBundleLibraries_x86_64</key>\n\t<dict>\n\
-\t\t<key>dev.rilu.Rilu</key><string>1.0.0</string>\n{libs}\t</dict>\n\
+{libs}\t</dict>\n\
 \t<key>IOKitPersonalities</key>\n\t<dict>\n\
 \t\t<key>{id}</key>\n\t\t<dict>\n\
 \t\t\t<key>CFBundleIdentifier</key><string>{id}</string>\n\

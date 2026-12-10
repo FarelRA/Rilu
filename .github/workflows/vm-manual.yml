@@ -1,25 +1,29 @@
 name: VM manual test
 
-# Manual (workflow_dispatch) macOS KVM boot test. NOT a PR gate: it needs
-# a user-supplied OpenCore+macOS disk image (repo variable
-# MACOS_IMAGE_URL) because Rilu cannot download macOS media in CI.
-# Fast path: image cached by URL hash; per-run state is a qcow2 overlay.
+# Manual (workflow_dispatch) macOS KVM boot test — LongQT pipeline:
+#   build job (macos-26-intel): Rilu.kext via Apple ld64 + Tahoe recovery
+#     ISO from Apple CDN (macrecovery + hdiutil, cached weekly)
+#   vm job (ubuntu + KVM): LongQT OpenCore BOOT.img (pinned v0.7) with
+#     Rilu.kext injected via mtools, boots Tahoe recovery under QEMU/KVM,
+#     asserts Rilu activity from serial log / framebuffer OCR.
+# NOT a PR gate. Replaces the old MACOS_IMAGE_URL approach entirely:
+# everything is fetched from pinned public sources at run time.
 
 on:
   workflow_dispatch:
     inputs:
-      image_url:
-        description: "Override MACOS_IMAGE_URL (qcow2 OpenCore+macOS disk)"
-        required: false
-        default: ""
       timeout_seconds:
-        description: "Guest boot timeout"
+        description: "Guest boot assertion timeout"
         required: false
         default: "600"
         type: string
 
 permissions:
   contents: read
+
+env:
+  LONGQT_ISO_URL: "https://github.com/LongQT-sea/OpenCore-ISO/releases/download/v0.7/LongQT-OpenCore-v0.7.iso"
+  LONGQT_ISO_SHA256: "287328995d4198f1b05166f087d85bf7ef66bedafe150d17ad112ac8de60051d"
 
 jobs:
   build:
@@ -33,71 +37,92 @@ jobs:
           toolchains: "1.100.1 nightly-2026-12-06"
       - name: Record pinned Xcode
         run: echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
-      - run: cargo +1.100.1 run -p xtask -- build-kext
+      - name: Week key for recovery ISO cache
+        id: week
+        run: echo "week=$(date -u +%Y-W%V)" >> "$GITHUB_OUTPUT"
+      - name: Restore cached Tahoe recovery ISO
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: dist/Tahoe_Recovery.iso
+          key: tahoe-recovery-${{ steps.week.outputs.week }}-macpro71
+      - name: Build Rilu.kext
+        run: cargo +1.100.1 run -p xtask -- build-kext
+      - name: Build Tahoe recovery ISO (skipped on cache hit)
+        env:
+          OUT: ${{ github.workspace }}/dist/Tahoe_Recovery.iso
+        run: bash tests/vm/build-recovery-iso.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Rilu-kext-${{ github.sha }}
           path: dist/Rilu.kext
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Tahoe-recovery-iso
+          path: dist/Tahoe_Recovery.iso
+          compression-level: 0
+          retention-days: 7
+          archive: false
 
   vm:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Require the macOS disk image input
-        run: |
-          URL="${{ inputs.image_url || vars.MACOS_IMAGE_URL }}"
-          if [ -z "$URL" ]; then
-            echo "::error::No macOS disk image configured. Set repo variable MACOS_IMAGE_URL (or pass image_url) to a qcow2 OpenCore+macOS disk you legally obtained. See tests/vm/README.md."
-            exit 1
-          fi
-          echo "MACOS_IMAGE_URL=$URL" >> "$GITHUB_ENV"
-          echo "IMAGE_KEY=$(echo -n "$URL" | sha256sum | cut -c1-16)" >> "$GITHUB_ENV"
-      - name: Check KVM (fail fast)
+      - name: Require KVM (fail fast)
         run: |
           if [ ! -e /dev/kvm ]; then
-            echo "::error::/dev/kvm absent on this runner; nested virtualization unavailable. Use a self-hosted runner with KVM, or set ALLOW_TCG=1 via workflow input edits."
+            echo "::error::/dev/kvm absent on this runner; nested virtualization unavailable."
             exit 1
           fi
           ls -l /dev/kvm
-      - name: Cache macOS disk image
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/macos-disk
-          key: macos-disk-${{ env.IMAGE_KEY }}
-      - name: Fetch image (cached after first run)
-        run: |
-          mkdir -p "${{ runner.temp }}/macos-disk"
-          IMG="${{ runner.temp }}/macos-disk/disk.qcow2"
-          if [ ! -f "$IMG" ]; then
-            echo "downloading macOS disk image (first run only)..."
-            curl -fL --retry 3 -o "$IMG" "$MACOS_IMAGE_URL"
-          fi
-          ls -lh "$IMG"
-          echo "MACOS_DISK=$IMG" >> "$GITHUB_ENV"
-      - name: Install QEMU
+      - name: Install QEMU + injection tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-system-x86 qemu-utils
+          sudo apt-get install -y -qq qemu-system-x86 qemu-utils qemu-efi-x86 p7zip-full mtools tesseract-ocr
+      - name: Cache LongQT OpenCore ISO (pinned)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/longqt
+          key: longqt-opencore-v0.7-${{ env.LONGQT_ISO_SHA256 }}
+      - name: Fetch + verify LongQT ISO
+        run: |
+          mkdir -p "${{ runner.temp }}/longqt"
+          ISO="${{ runner.temp }}/longqt/LongQT-OpenCore-v0.7.iso"
+          if [ ! -f "$ISO" ]; then
+            curl -fL --retry 3 -o "$ISO" "$LONGQT_ISO_URL"
+          fi
+          echo "$LONGQT_ISO_SHA256  $ISO" | sha256sum -c -
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: Rilu-kext-${{ github.sha }}
           path: ${{ runner.temp }}/kext
-      - name: Boot guest and assert (serial log)
-        env:
-          VM_TIMEOUT: ${{ inputs.timeout_seconds }}
-          RILU_KEXT: ${{ runner.temp }}/kext/Rilu.kext
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Tahoe-recovery-iso
+          path: ${{ runner.temp }}/recovery
+      - name: Inject Rilu.kext into OpenCore BOOT.img
         run: |
-          chmod +x tests/vm/manual-test.sh
-          sudo -n true || true
-          tests/vm/manual-test.sh
-      - name: Upload serial log
+          chmod +x tests/vm/inject.sh tests/vm/manual-test.sh
+          tests/vm/inject.sh \
+            "${{ runner.temp }}/longqt/LongQT-OpenCore-v0.7.iso" \
+            "${{ runner.temp }}/kext/Rilu.kext" \
+            "${{ runner.temp }}/BOOT.img"
+      - name: Boot Tahoe recovery with Rilu.kext (KVM)
+        env:
+          BOOT_IMG: ${{ runner.temp }}/BOOT.img
+          RECOVERY_ISO: ${{ runner.temp }}/recovery/Tahoe_Recovery.iso
+          VM_TIMEOUT: ${{ inputs.timeout_seconds }}
+        run: tests/vm/manual-test.sh
+      - name: Upload guest logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: vm-serial-${{ github.sha }}
-          path: /tmp/rilu-vm-manual/serial.log
+          name: vm-logs-${{ github.sha }}
+          path: |
+            /tmp/rilu-vm-manual/serial.log
+            /tmp/rilu-vm-manual/last-frame.txt
+            /tmp/rilu-vm-manual/frame.ppm
           if-no-files-found: warn
