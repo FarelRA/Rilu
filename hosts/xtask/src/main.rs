@@ -302,9 +302,17 @@ fn build_kext(opts: &Opts) -> Result<ExitCode, String> {
         // files and link those directly instead of the archive.
         let objdir = root().join("dist/objects");
         std::fs::create_dir_all(&objdir).map_err(|e| e.to_string())?;
-        let mut ar = Command::new("ar");
-        ar.arg("x").arg(&staticlib).current_dir(&objdir);
-        run(&mut ar, "extract staticlib objects (E1)")?;
+        // BSD ar cannot read the GNU-style index; llvm-ar (from the pinned
+        // nightly's llvm-tools component) can.
+        let mut ar = Command::new("rustup");
+        ar.args(["run", NIGHTLY, "llvm-ar", "x"])
+            .arg(&staticlib)
+            .current_dir(&objdir);
+        if run(&mut ar, "extract staticlib objects via llvm-ar (E1)").is_err() {
+            let mut ar = Command::new("ar");
+            ar.arg("x").arg(&staticlib).current_dir(&objdir);
+            run(&mut ar, "extract staticlib objects via ar (E1)")?;
+        }
         let mut objects: Vec<PathBuf> = std::fs::read_dir(&objdir)
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
