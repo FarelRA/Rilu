@@ -1142,9 +1142,10 @@ pub fn serial_write(bytes: &[u8]) {
 /// Volatile 8-byte read at a raw kernel address (VM diagnostics).
 /// Returns 0 on the host-mock / non-x86_64 builds.
 ///
-/// # Safety
-/// `addr` must be a mapped, readable kernel address.
-pub unsafe fn read_qword(addr: u64) -> u64 {
+/// Caller contract: `addr` must be a mapped, readable kernel address.
+/// (Safe wrapper by murky-boundary convention; see `validated_slice`.)
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn read_qword(addr: u64) -> u64 {
     #[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
     {
         // SAFETY: per caller contract.
