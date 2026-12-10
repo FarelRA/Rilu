@@ -45,11 +45,12 @@ for e in add:
     if e.get("BundlePath") == "Lilu.kext" and mode != "keep-lilu":
         e["Enabled"] = False
 if mode != "config-only" and not any(e.get("BundlePath") == "Rilu.kext" for e in add):
+    enabled = mode != "disabled"
     add.append({
         "Arch": "x86_64",
         "BundlePath": "Rilu.kext",
         "Comment": "Rilu manual VM test",
-        "Enabled": True,
+        "Enabled": enabled,
         "ExecutablePath": "Contents/MacOS/Rilu",
         "MaxKernel": "",
         "MinKernel": "25.0.0",
