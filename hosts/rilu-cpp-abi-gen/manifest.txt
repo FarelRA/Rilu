@@ -1,0 +1,17 @@
+# Curated IOKit C++ ABI manifest (ADR-0011).
+# Format: <kind> <rust_name> <mangled_name> [rust signature for direct calls]
+# kind=direct  -> generator emits an extern declaration (static/non-virtual
+#                 entry points callable without vtable dispatch).
+# kind=virtual -> documentation const only. Virtual dispatch requires
+#                 vtable slot indices (experiment E6, VM-gated); these are
+#                 recorded so the surface is explicit, never called directly.
+# Every mangled name MUST exist in the golden Lilu 1.7.2 undefined set
+# (the generator verifies membership against tests/fixtures/golden/).
+direct osdata_with_bytes _ZN6OSData9withBytesEPKvj fn osdata_with_bytes(data: *const core::ffi::c_void, len: u32) -> *mut core::ffi::c_void
+direct osserialize_with_capacity _ZN11OSSerialize12withCapacityEj fn osserialize_with_capacity(capacity: u32) -> *mut core::ffi::c_void
+direct os_unserialize_xml _Z16OSUnserializeXMLPKcPP8OSString fn os_unserialize_xml(xml: *const i8, out: *mut *mut core::ffi::c_void) -> bool
+direct ioregistry_from_path _ZN15IORegistryEntry8fromPathEPKcPK15IORegistryPlanePcPiPS_ fn ioregistry_from_path(path: *const i8, plane: *const core::ffi::c_void, buffer: *mut i8, buffer_len: *mut i32, result: *mut *mut core::ffi::c_void) -> *mut core::ffi::c_void
+direct ioregistry_root _ZN15IORegistryEntry15getRegistryRootEv fn ioregistry_root() -> *mut core::ffi::c_void
+virtual ioregistry_get_property _ZNK15IORegistryEntry11getPropertyEPKc
+virtual osobject_retain _ZNK8OSObject6retainEv
+virtual osobject_free _ZN8OSObject4freeEv

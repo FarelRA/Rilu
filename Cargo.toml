@@ -36,6 +36,7 @@ future_incompatible = { level = "deny", priority = -1 }
 non_ascii_idents = "deny"
 unreachable_pub = "warn"
 single_use_lifetimes = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 variant_size_differences = "warn"
 
 # Kernel crates inherit these denies; host-only tools (hosts/*) opt out with

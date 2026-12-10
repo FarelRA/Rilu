@@ -221,6 +221,7 @@ fn real_main(argv: &[String]) -> Result<ExitCode, String> {
         "abi-check" => abi_check(&opts),
         "new-plugin" => new_plugin(&opts),
         "plugin" => plugin_cmd(&opts),
+        "cpp-check" => cpp_check(&opts),
         "fuzz-smoke" => fuzz_smoke(&opts),
         other => Err(format!("unknown verb {other}")),
     }
@@ -975,6 +976,22 @@ fn plugin_audit(opts: &Opts) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn cpp_check(_opts: &Opts) -> Result<ExitCode, String> {
+    let mut c = cargo();
+    c.args([
+        "+1.100.1",
+        "run",
+        "-q",
+        "-p",
+        "rilu-cpp-abi-gen",
+        "--",
+        "--check",
+    ]);
+    c.current_dir(root());
+    run(&mut c, "cpp manifest drift check")?;
+    Ok(ExitCode::SUCCESS)
+}
+
 fn write_file(path: &Path, content: &str) -> Result<(), String> {
     std::fs::write(path, content).map_err(|e| format!("write {}: {e}", path.display()))
 }
@@ -993,20 +1010,33 @@ fn fuzz_smoke(opts: &Opts) -> Result<ExitCode, String> {
             ));
         }
     }
-    let mut c2 = Command::new("rustup");
-    c2.args([
-        "run",
-        NIGHTLY,
-        "cargo",
-        "fuzz",
-        "run",
+    // Split the budget across targets (minimum 5s each).
+    let total: u32 = seconds.parse().unwrap_or(10);
+    let targets = [
         "macho_parse",
-        "--",
-        &format!("-max_total_time={seconds}"),
-    ]);
-    // cargo-fuzz discovers <root>/fuzz/Cargo.toml from the workspace root;
-    // running inside fuzz/ makes it look for fuzz/fuzz/Cargo.toml.
-    c2.current_dir(root());
-    run(&mut c2, "fuzz-smoke macho_parse")?;
+        "boot_args",
+        "abi_descriptor",
+        "hde64_decode",
+        "lzvn_decode",
+    ];
+    #[allow(clippy::integer_division)]
+    let per = (total / u32::try_from(targets.len()).unwrap_or(5)).max(5);
+    for target in targets {
+        let mut c2 = Command::new("rustup");
+        c2.args([
+            "run",
+            NIGHTLY,
+            "cargo",
+            "fuzz",
+            "run",
+            target,
+            "--",
+            &format!("-max_total_time={per}"),
+        ]);
+        // cargo-fuzz discovers <root>/fuzz/Cargo.toml from the workspace root;
+        // running inside fuzz/ makes it look for fuzz/fuzz/Cargo.toml.
+        c2.current_dir(root());
+        run(&mut c2, &format!("fuzz-smoke {target}"))?;
+    }
     Ok(ExitCode::SUCCESS)
 }

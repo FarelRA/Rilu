@@ -1096,3 +1096,63 @@ mod tests {
         assert_eq!(CAP_KNOWN_MASK.count_ones(), 12);
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    /// Bounded proof: scalar validation never panics on arbitrary fields
+    /// (it never dereferences string/slice pointers by construction).
+    #[kani::proof]
+    fn descriptor_validation_no_panic() {
+        let desc = PluginDescriptorV1 {
+            size: kani::any(),
+            abi: AbiVersion {
+                major: kani::any(),
+                minor: kani::any(),
+            },
+            flags: kani::any(),
+            capabilities: kani::any(),
+            min_host: kani::any(),
+            max_host: kani::any(),
+            min_macos: kani::any(),
+            max_macos: kani::any(),
+            run_modes: kani::any(),
+            identifier: StrRef {
+                ptr: core::ptr::null(),
+                len: kani::any(),
+            },
+            name: StrRef {
+                ptr: core::ptr::null(),
+                len: kani::any(),
+            },
+            version: StrRef {
+                ptr: core::ptr::null(),
+                len: kani::any(),
+            },
+            dependencies: SliceRef {
+                ptr: core::ptr::null(),
+                len: kani::any(),
+            },
+            disable_args: SliceRef {
+                ptr: core::ptr::null(),
+                len: kani::any(),
+            },
+            callbacks: PluginCallbacksV1 {
+                size: kani::any(),
+                abi: AbiVersion {
+                    major: kani::any(),
+                    minor: kani::any(),
+                },
+                on_patcher_ready: None,
+                on_kext_loaded: None,
+                on_kext_unloaded: None,
+                on_user_ready: None,
+                on_process_exec: None,
+                on_stop: None,
+            },
+        };
+        let _ = desc.validate_scalars();
+        let _ = desc.unsupported_capabilities();
+    }
+}

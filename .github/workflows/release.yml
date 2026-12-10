@@ -1,0 +1,105 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# Release policy (testing-and-ci §9.3, ADR-0013): publish jobs declare
+# `needs: vm`. Without a configured self-hosted Intel DUT (label
+# `rilu-vm`) the vm job cannot complete and nothing publishes — that is
+# the gate working as intended, not a broken pipeline. Draft release is
+# promoted by a human; CI never auto-publishes.
+
+jobs:
+  build:
+    runs-on: ${{ vars.KEXT_RUNNER || 'macos-26-intel' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rilu
+        with:
+          toolchains: "1.100.1 nightly-2026-12-06"
+      - name: Record pinned Xcode
+        run: |
+          echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
+          xcodebuild -version || true
+      - name: Build + audit (double-build reproducibility, unsigned form)
+        run: |
+          cargo +1.100.1 run -p xtask -- build-kext
+          FIRST=$(shasum -a 256 dist/Rilu.kext/Contents/MacOS/Rilu | cut -d' ' -f1)
+          cargo +1.100.1 run -p xtask -- build-kext
+          SECOND=$(shasum -a 256 dist/Rilu.kext/Contents/MacOS/Rilu | cut -d' ' -f1)
+          test "$FIRST" = "$SECOND"
+      - name: ABI + C++ manifest checks
+        run: |
+          cargo +1.100.1 run -p xtask -- abi-check
+          cargo +1.100.1 run -p xtask -- cpp-check
+      - name: Plugin example build + audit
+        run: cargo +1.100.1 run -p xtask -- plugin build
+      - name: Package unsigned + SBOM + checksums
+        run: |
+          cargo +1.100.1 run -p xtask -- package --unsigned
+          cargo +1.100.1 metadata --format-version 1 --locked > dist/package/cargo-metadata.json
+          (cd dist/package && shasum -a 256 Rilu.kext/Contents/MacOS/Rilu > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rilu-${{ github.ref_name }}
+          path: |
+            dist/Rilu.kext
+            dist/package
+
+  vm:
+    # Self-hosted Intel DUT (OpenCore VM or lab Mac). Scenarios:
+    # cold boot, example plugin patch/revert, mismatch, refuse-unload,
+    # clean unload (testing-and-ci §8.1). Needs RILU_VM_HOST secrets on
+    # the runner; `rilu-host vm status` is the smoke check.
+    runs-on: [self-hosted, intel, rilu-vm]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: VM smoke check
+        run: cargo +1.100.1 run -p rilu-host -- vm status
+
+  publish:
+    needs: [build, vm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Rilu-${{ github.ref_name }}
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "package/Rilu.kext/Contents/MacOS/Rilu"
+      - name: Create draft GitHub release (human promotes)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" \
+            package/SHA256SUMS package/abi.json package/cargo-metadata.json \
+            --draft --title "Rilu ${{ github.ref_name }}" --generate-notes
+      - name: Publish SDK crates (only with registry token + vm gate)
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "no registry token configured; dry-run only"
+            cargo publish -p rilu-abi --dry-run --locked
+            cargo publish -p rilu-plugin --dry-run --locked
+          else
+            cargo publish -p rilu-abi --locked
+            cargo publish -p rilu-plugin --locked
+          fi

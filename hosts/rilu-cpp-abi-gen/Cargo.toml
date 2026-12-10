@@ -8,6 +8,9 @@ repository.workspace = true
 publish = false
 description = "Host-only generator for the IOKit C++ ABI manifest (Itanium names, vtable slots)"
 
+[dependencies]
+rilu-host = { path = "../rilu-host" }
+
 [[bin]]
 name = "rilu-cpp-abi-gen"
 path = "src/main.rs"
