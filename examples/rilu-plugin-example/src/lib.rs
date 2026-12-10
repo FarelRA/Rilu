@@ -32,6 +32,18 @@ const FILE_CANDIDATES: [(&str, &str, &str); 4] = [
     ("bin/sh", "PLUGIN-FILEREAD-C3OK", "PLUGIN-FILEREAD-C3BIG"),
 ];
 
+/// Temporary NVRAM-location discovery probes (serial markers per hit).
+const NVDISC_PROBES: [(&str, &str, &str); 4] = [
+    ("IODeviceTree:/options", "boot-args", "PLUGIN-NVDISC-D0"),
+    ("IODeviceTree:/chosen", "boot-args", "PLUGIN-NVDISC-D1"),
+    (
+        "IODeviceTree:/options",
+        "csr-active-config",
+        "PLUGIN-NVDISC-D2",
+    ),
+    ("IOService:/IODTNVRAM", "boot-args", "PLUGIN-NVDISC-D3"),
+];
+
 /// Example plugin state.
 #[derive(Debug, Default)]
 pub struct Example {
@@ -152,20 +164,9 @@ impl Plugin for Example {
             Ok(_) => ctx.log_info("PLUGIN-NVRAM-MISSING-UNEXPECTED-OK"),
         }
         // Discovery (temporary): where do NVRAM vars live in this boot?
-        const DPROBES: [(&str, &str, &str); 4] = [
-            ("IODeviceTree:/options", "boot-args", "PLUGIN-NVDISC-D0"),
-            ("IODeviceTree:/chosen", "boot-args", "PLUGIN-NVDISC-D1"),
-            (
-                "IODeviceTree:/options",
-                "csr-active-config",
-                "PLUGIN-NVDISC-D2",
-            ),
-            ("IOService:/IODTNVRAM", "boot-args", "PLUGIN-NVDISC-D3"),
-        ];
-        for (path, key, marker) in DPROBES {
+        for (path, key, marker) in NVDISC_PROBES {
             match ctx.device_property(path, key, &mut nvbuf) {
-                Ok(_) => ctx.log_info(marker),
-                Err(Status::INVALID_ARGUMENT) => ctx.log_info(marker),
+                Ok(_) | Err(Status::INVALID_ARGUMENT) => ctx.log_info(marker),
                 Err(_) => {}
             }
         }
