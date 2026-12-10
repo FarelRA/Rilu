@@ -42,6 +42,17 @@ pub fn is_user_ready() -> bool {
     USER_READY.load(Ordering::Acquire)
 }
 
+/// Debug bisection: `rilu.phasea=N` stops Phase A after stage N
+/// (1=image, 2=+symbols, 3=full; default 3). VM-only diagnostic.
+#[must_use]
+pub fn phasea_limit() -> u8 {
+    let mut buf = [0u8; 8];
+    match rilu_murky::boot_arg("rilu.phasea", &mut buf) {
+        Some(n) if n >= 1 => buf.first().copied().unwrap_or(b'3') - b'0',
+        _ => 3,
+    }
+}
+
 /// Run Phase A against the real kernel memory.
 /// # Errors
 /// Essential failures (`NOT_FOUND` image/symbols, `DISABLED` via
@@ -65,6 +76,11 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     rilu_murky::log_str(2, "rilu: phase A parsing kernel image");
     let img = image::parse_image(&mem, base)?;
     rilu_murky::log_str(2, "rilu: phase A image parsed");
+    if phasea_limit() <= 1 {
+        rilu_murky::log_str(2, "rilu: phase A limited (image only)");
+        PHASE_A_DONE.store(true, Ordering::Release);
+        return Ok(());
+    }
     let slide = img.slide;
     let kinds: alloc::vec::Vec<SymbolKind> = {
         let mut v = alloc::vec::Vec::new();
@@ -86,7 +102,18 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
             return Err(Status::NOT_FOUND);
         }
     };
-    rilu_murky::log_str(2, "rilu: phase A symbols loaded, enumerating kexts");
+    rilu_murky::log_str(2, "rilu: phase A symbols loaded");
+    if phasea_limit() <= 2 {
+        rilu_murky::log_str(2, "rilu: phase A limited (no kext enumeration)");
+        with_host(|state: &mut HostState| {
+            state.image = Some(img);
+            state.symbols = Some(table);
+            state.slide = slide;
+        });
+        PHASE_A_DONE.store(true, Ordering::Release);
+        return Ok(());
+    }
+    rilu_murky::log_str(2, "rilu: phase A enumerating kexts");
     let loaded = kext::enumerate_loaded(&mem, rilu_murky::kmod_list_head_addr())
         .unwrap_or_else(|_| alloc::vec::Vec::new_in(KernelAlloc));
     rilu_murky::log_str(2, "rilu: phase A kexts enumerated");

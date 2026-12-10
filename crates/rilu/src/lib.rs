@@ -743,6 +743,19 @@ unsafe extern "C" fn kmod_start(_ki: *mut KmodInfo, _data: *mut c_void) -> i32 {
     unsafe {
         IOLog(c"rilu: loaded\n".as_ptr());
     }
+    // Debug bisection (VM test): rilu.phasea=0 skips Phase A + allocator self-test.
+    {
+        let mut probe = [0u8; 8];
+        if rilu_murky::boot_arg("rilu.phasea", &mut probe) == Some(1)
+            && probe.first().copied() == Some(b'0')
+        {
+            // SAFETY: IOLog with a string literal is always valid.
+            unsafe {
+                IOLog(c"rilu: phasea=0 debug skip\n".as_ptr());
+            }
+            return KERN_SUCCESS;
+        }
+    }
     if self_test_alloc().is_none() {
         // SAFETY: IOLog with a string literal is always valid.
         unsafe {
