@@ -34,7 +34,7 @@ mcopy -s -i "$OUT" "$KEXT" ::/EFI/OC/Kexts/Rilu.kext
 
 # Isolation: STRIP_PERSONALITY=1 removes IOKitPersonalities from the
 # injected copy's Info.plist (pure-kmod load path, no class lookup).
-if [[ "${STRIP_PERSONALITY:-}" == "1" ]]; then
+if [[ "${STRIP_PERSONALITY:-}" == "1" || "${STRIP_PERSONALITY:-}" == "true" ]]; then
     mcopy -i "$OUT" ::/EFI/OC/Kexts/Rilu.kext/Contents/Info.plist "$TMP/RiluInfo.plist"
     python3 - "$TMP/RiluInfo.plist" <<'PYEOF'
 import plistlib, sys
