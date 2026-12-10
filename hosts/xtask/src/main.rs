@@ -665,7 +665,9 @@ fn fuzz_smoke(opts: &Opts) -> Result<ExitCode, String> {
         "--",
         &format!("-max_total_time={seconds}"),
     ]);
-    c2.current_dir(root().join("fuzz"));
+    // cargo-fuzz discovers <root>/fuzz/Cargo.toml from the workspace root;
+    // running inside fuzz/ makes it look for fuzz/fuzz/Cargo.toml.
+    c2.current_dir(root());
     run(&mut c2, "fuzz-smoke macho_parse")?;
     Ok(ExitCode::SUCCESS)
 }

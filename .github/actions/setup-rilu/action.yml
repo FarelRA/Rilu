@@ -12,6 +12,10 @@ runs:
     - name: Install pinned toolchains
       shell: bash
       run: |
-        rustup toolchain install ${{ inputs.toolchains }} --profile minimal --component rustfmt --component clippy || \
-        rustup toolchain install ${{ inputs.toolchains }}
+        for tc in ${{ inputs.toolchains }}; do
+          rustup toolchain install "$tc" --profile minimal
+          # rust-src is required for `-Z build-std`; rustfmt/clippy for host checks.
+          rustup component add rust-src rustfmt clippy llvm-tools --toolchain "$tc" || \
+            rustup component add rust-src rustfmt clippy --toolchain "$tc"
+        done
         rustup default 1.100.1
