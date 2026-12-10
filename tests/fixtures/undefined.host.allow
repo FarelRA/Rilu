@@ -36,8 +36,8 @@ _IOSimpleLockUnlock
 _IOSimpleLockFree
 # Device backend (M3/E6): IOKit IORegistryEntry::fromPath + plane globals
 # (iokit/IOKit/IORegistryEntry.h; slots measured in golden Lilu disasm)
-_ZN15IORegistryEntry8fromPathEPKcPK15IORegistryPlanePcPiPS_
-_ZN6OSData9withBytesEPKvj
+__ZN15IORegistryEntry8fromPathEPKcPK15IORegistryPlanePcPiPS_
+__ZN6OSData9withBytesEPKvj
 _gIOServicePlane
 _gIODTPlane
 # File backend (M3): bsd/sys/vnode.h + bsd/sys/uio.h + bsd/vfs/kpi_vfs.c
