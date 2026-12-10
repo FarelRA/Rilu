@@ -128,6 +128,9 @@ pub fn parse_image<M: MemoryAccess>(mem: &M, base: u64) -> Result<ImageInfo, Sta
         return Err(Status::NOT_FOUND);
     }
     let magic = read_u32(mem, base)?;
+    if magic != MH_MAGIC_64 {
+        return Err(Status::NOT_FOUND);
+    }
     let cputype = read_u32(mem, base.checked_add(4).ok_or(Status::INVALID_ARGUMENT)?)?;
     if cputype != CPU_TYPE_X86_64 {
         return Err(Status::NOT_FOUND);

@@ -134,6 +134,17 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     };
     rilu_murky::log_str(2, "rilu: phase A symbols loaded");
     rilu_murky::serial_write(b"RILU-SYMBOLS-OK\n");
+    // Self-check: resolve a known kernel symbol and read its first byte.
+    match table.resolve(&img, &["_IOLog"]) {
+        Ok(sym) => {
+            let mut byte = [0u8; 1];
+            match table.read(&mem, &img, &sym, 0, &mut byte) {
+                Ok(()) => rilu_murky::serial_write(b"RILU-SYMBOL-OK\n"),
+                Err(_) => rilu_murky::serial_write(b"RILU-SYMBOL-READFAIL\n"),
+            }
+        }
+        Err(_) => rilu_murky::serial_write(b"RILU-SYMBOL-FAIL\n"),
+    }
     if phasea_limit() <= 2 {
         rilu_murky::log_str(2, "rilu: phase A limited (no kext enumeration)");
         with_host(|state: &mut HostState| {
