@@ -15,6 +15,13 @@
 
 extern crate alloc;
 
+/// HDE64 instruction-length decoder (whole-instruction patch validation).
+pub mod hde64;
+/// HDE64 opcode table data (BSD-2-Clause port, see `hde64` docs).
+pub mod hde64_table;
+/// Patch journal (stage/commit/revert with TOCTOU + overlap checks).
+pub mod journal;
+
 use rilu_abi::Status;
 
 /// Packed version `0xMM_mm_pp` (`abi.md` §5.1): major in bits 16..24,

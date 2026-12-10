@@ -10,16 +10,15 @@ ported, or used as host-side development oracles. It is updated when a component
 - Use: behavioural reference and feasibility comparison. No source code is copied into
   Rilu. A local reference clone is kept outside the repository and is not part of the build.
 
-## HDE64 (planned port)
+## HDE64 (ported at M1)
 
-- Origin: Hacker Disassembler Engine, as bundled by Lilu (`hde/hde64.c`, `hde/hde64.h`
-  in the Lilu tree).
-- License: to be verified before the port lands. The upstream HDE64 is distributed under a
-  permissive license; the exact notice will be copied into `rilu-pristine` and this file
-  when the port is written. If the license cannot be confirmed, Rilu will use a different
-  audited decoder or a clean-room subset.
-- Use: instruction length/boundary decoding in `rilu-pristine::x86::hde64`. iced-x86 is the
-  host-side differential oracle and is not linked into the kext.
+- Origin: Hacker Disassembler Engine 64, Copyright (c) 2008-2009 Vyacheslav Patkov,
+  as bundled by Lilu (`hde/hde64.c`, `hde/hde64.h`, `hde/table64.h` in the Lilu tree).
+- License: BSD-2-Clause (verified against `hde/LICENSE.txt` in the reference tree at
+  port time; full notice reproduced in `crates/rilu-pristine/src/hde64.rs`). Table
+  bytes are unchanged upstream data; the decoder logic is a line-by-line Rust port.
+- Use: instruction length/boundary decoding in `rilu-pristine::hde64`. iced-x86 is
+  the host-side differential oracle and is not linked into the kext.
 
 ## iced-x86 (host oracle)
 

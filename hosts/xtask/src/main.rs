@@ -518,6 +518,69 @@ fn first_party_graph_check() -> Result<(), String> {
     Ok(())
 }
 
+/// CI proof (ADR-0006): `unsafe` exists only in `rilu-murky` and the
+/// generated glue crates (`rilu`, `rilu-plugin-sys`). Walks `crates/` and
+/// flags unsafe blocks/items outside the allowlist. Function-pointer
+/// *types* (`unsafe extern "C" fn` in `rilu-abi`) are not flagged: they
+/// are ABI declarations, not unsafe operations.
+fn check_unsafe_isolation() -> Result<(), String> {
+    let allowed_prefixes = ["crates/rilu-murky/", "crates/rilu-plugin-sys/"];
+    let patterns = [
+        "unsafe {",
+        "unsafe fn ",
+        "unsafe impl",
+        "unsafe extern \"C\" {",
+        "unsafe trait",
+    ];
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&root().join("crates"), &mut files);
+    let mut violations = Vec::new();
+    for file in files {
+        let rel = file
+            .strip_prefix(root())
+            .unwrap_or(&file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if allowed_prefixes.iter().any(|p| rel.starts_with(p)) || rel == "crates/rilu/src/lib.rs" {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        for (n, line) in text.lines().enumerate() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("//") {
+                continue;
+            }
+            if patterns.iter().any(|pat| line.contains(pat)) {
+                violations.push(format!("{rel}:{}: {}", n + 1, trimmed));
+            }
+        }
+    }
+    if violations.is_empty() {
+        println!("unsafe isolation OK: no unsafe outside rilu-murky + glue crates");
+        Ok(())
+    } else {
+        Err(format!(
+            "unsafe outside murky/glue (ADR-0006 violation):\n{}",
+            violations.join("\n")
+        ))
+    }
+}
+
 fn audit_kext(opts: &Opts) -> Result<ExitCode, String> {
     let kind = opts.get("kind").unwrap_or("host");
     let path = opts.positional.first().cloned().unwrap_or_else(|| {
@@ -531,6 +594,7 @@ fn audit_kext(opts: &Opts) -> Result<ExitCode, String> {
             "no kext binary at {path}; run `cargo xtask build-kext` first"
         ));
     }
+    check_unsafe_isolation()?;
     first_party_graph_check()?;
     let allow = root().join(format!("tests/fixtures/undefined.{kind}.allow"));
     let out = host_tool(

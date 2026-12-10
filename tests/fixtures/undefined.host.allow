@@ -1,8 +1,32 @@
-# Kernel symbols the Rilu spike is allowed to import.
-# Source: XNU libkern/stack_protector.c, osfmk/x86_64/bcopy.s, libkern,kalloc.c
+# Kernel symbols the Rilu host kext is allowed to import.
+# Calibrated against the M0 spike undefined set, extended at M1 with the
+# murky FFI surface (each entry: XNU source). Any NEW import fails CI;
+# adding one requires a source reference, a reason, and a test.
+# Source: XNU libkern/stack_protector.c, osfmk/x86_64/bcopy.s, libkern/kalloc.c
 _IOLog
 _panic
 ___stack_chk_fail
 ___stack_chk_guard
 _kern_os_free
 _kern_os_malloc
+# Boot args: osfmk/x86_64/ state/machdep boot argument parsing (PE_parse_boot_argn)
+_PE_parse_boot_argn
+# Kernel image base: the kernel's own Mach-O header symbol (defined by the kernel image)
+_mh_execute_header
+# Loaded-kext list head: osfmk/kern/kmod.c (`kmod` variable)
+_kmod
+# Phase B one-shot scheduling: osfmk/kern/thread_call.c
+_thread_call_allocate
+_thread_call_setup
+_thread_call_enter
+_thread_call_free
+# CPU rendezvous for text patches: osfmk/x86_64/mp.c (experiment E3 gates availability at runtime)
+_mp_cpus_call
+_mp_ncpus
+# Monotonic clock: osfmk/x86_64/machdep.c (mach_absolute_time)
+_mach_absolute_time
+# Simple locks: libkern/OSTypes / IOKit IOLock (IOSimpleLock*)
+_IOSimpleLockAlloc
+_IOSimpleLockLock
+_IOSimpleLockUnlock
+_IOSimpleLockFree

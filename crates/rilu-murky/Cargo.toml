@@ -11,9 +11,12 @@ description = "The only unsafe library crate in Rilu: XNU FFI, allocator, locks,
 path = "src/lib.rs"
 
 [dependencies]
+rilu-pristine = { path = "../rilu-pristine" }
+rilu-abi = { path = "../rilu-abi" }
 
 [features]
 default = []
+host-mock = []
 
 [lints]
 workspace = true

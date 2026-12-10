@@ -14,6 +14,7 @@ path = "src/lib.rs"
 [dependencies]
 rilu-abi = { path = "../rilu-abi" }
 rilu-murky = { path = "../rilu-murky" }
+rilu-hack = { path = "../rilu-hack" }
 
 [features]
 default = []
