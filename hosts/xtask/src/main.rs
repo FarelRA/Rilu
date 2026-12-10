@@ -480,7 +480,9 @@ fn extract_ar_members(archive: &Path, outdir: &Path) -> Result<(), String> {
 fn first_party_graph_check() -> Result<(), String> {
     // Kext graph must be first-party only (testing-and-ci §2.1/§9.4): any
     // crates.io dependency reachable from `rilu` for the kext target fails.
-    let mut c = cargo();
+    // Stable cargo cannot probe a custom JSON target; nightly can.
+    let mut c = nightly_cargo();
+    c.env("RUSTFLAGS", "-Zunstable-options");
     c.args([
         "tree",
         "-p",
