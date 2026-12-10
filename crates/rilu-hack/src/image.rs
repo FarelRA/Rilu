@@ -21,8 +21,8 @@ pub const MH_KEXT_BUNDLE: u32 = 0xb;
 const LC_SEGMENT_64: u32 = 0x19;
 const LC_SYMTAB: u32 = 0x2;
 const LC_UUID: u32 = 0x1b;
-const MAX_CMDS: u32 = 256;
-const MAX_CMDS_BYTES: u64 = 64 * 1024;
+const MAX_CMDS: u32 = 4096;
+const MAX_CMDS_BYTES: u64 = 1024 * 1024;
 
 /// One section within a segment (linked addresses).
 #[derive(Debug, Clone)]
