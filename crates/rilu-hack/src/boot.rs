@@ -172,12 +172,13 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     };
     if let Some(loc) = &img.symtab {
         // Debug: dump LC_SYMTAB fields (symoff/nsyms/stroff/strsize as hex16).
-        for (label, value) in [
+        let fields: [(&[u8], u64); 4] = [
             (b"RILU-SYM-OFF=", loc.symoff),
             (b"RILU-SYM-N=", loc.nsyms),
             (b"RILU-STR-OFF=", loc.stroff),
             (b"RILU-STR-SZ=", loc.strsize),
-        ] {
+        ];
+        for (label, value) in fields {
             let mut hexbuf = *b"0000000000000000\n";
             let mut v = value;
             for i in (0..16).rev() {
