@@ -45,7 +45,7 @@ set -- qemu-system-x86_64 \
     -display none \
     -serial "file:$WORKDIR/serial.log" \
     -monitor "unix:$WORKDIR/monitor.sock,server,nowait" \
-    -boot order=d,c
+    -boot order=dc
 
 echo "boot: $BOOT_IMG + $RECOVERY_ISO (timeout ${TIMEOUT}s)"
 timeout "$TIMEOUT" "$@" &
