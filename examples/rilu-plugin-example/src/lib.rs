@@ -39,10 +39,14 @@ impl Plugin for Example {
     }
 
     fn on_patcher_ready(&mut self, ctx: &mut Context<'_>) -> Result<()> {
-        let header = ctx.symbol(&["_mh_execute_header"])?;
-        let magic = ctx.read_u8(header, 0)?;
-        ctx.log_info("example: kernel header magic byte present");
-        let _ = magic;
+        // Optional probe: _mh_execute_header may be absent from the
+        // stripped inner-kernel symtab; never fail the callback for it.
+        if let Ok(header) = ctx.symbol(&["_mh_execute_header"]) {
+            if let Ok(magic) = ctx.read_u8(header, 0) {
+                let _ = magic;
+                ctx.log_info("example: kernel header magic byte present");
+            }
+        }
         if let Ok(target) = ctx.symbol(&["_test_target"]) {
             let mut expected = [0u8; 1];
             ctx.read(target, 0, &mut expected)?;
