@@ -43,7 +43,9 @@ pub struct Example {
     name = "Example",
     capabilities = "kernel_patch, symbol_read, boot_args, file_read",
     deps = [
-        ("com.apple.driver.AppleIntelKBLGraphics", "20.0.0", ""),
+        ("com.apple.driver.AppleACPIPlatform", "", ""),
+        ("com.apple.iokit.IOPCIFamily", "", ""),
+        ("com.apple.filesystems.apfs", "", ""),
     ],
     min_host = "1.0.0",
     max_host = "0",
@@ -106,6 +108,17 @@ impl Plugin for Example {
             ctx.log_info("PLUGIN-FILEREAD-OK");
         } else {
             ctx.log_info("PLUGIN-FILEREAD-NOTFOUND-ALL");
+        }
+        Ok(())
+    }
+
+    fn on_kext_loaded(&mut self, ctx: &mut Context<'_>, kext: &KextInfo<'_>) -> Result<()> {
+        // Kext-load guest proof (M1 criterion): the host verified the
+        // dependency (UUID included, see registry) before this call.
+        // Serial mirror carries the bundle identifier verbatim.
+        ctx.log_info(kext.identifier());
+        if kext.uuid().iter().any(|b| *b != 0) {
+            ctx.log_info("PLUGIN-KEVT-UUIDNZ");
         }
         Ok(())
     }

@@ -254,6 +254,86 @@ pub fn phase_b() {
     rilu_murky::serial_write(b"RILU-PHASEB-OK\n");
     rilu_murky::log_str(2, "rilu: phase B done (user-ready, root mounted)");
     crate::registry::deliver_user_ready();
+    start_kext_polling();
+}
+
+/// Kext-listener poll interval (nanoseconds). Each poll re-enumerates
+/// the `_kmod` list and diffs by stable `kext_id` (the `kmod_info`
+/// entry address); new entries fire `notify_kext_loaded` (UUID/version
+/// verified by the registry before delivery), vanished entries fire
+/// `notify_kext_unloaded`. Polling is the v1 listener mechanism: the
+/// `OSKext` C++ notification route is E6-gated. Note: each delayed
+/// schedule leaks one small `thread_call` param (murky `schedule_once`
+/// contract) — bounded by the 2 s interval.
+pub const KEXT_POLL_NS: u64 = 2_000_000_000;
+
+/// Start the polling kext listener (called once from Phase B).
+fn start_kext_polling() {
+    if rilu_murky::schedule_once_delayed(kext_poll_trampoline, core::ptr::null_mut(), KEXT_POLL_NS)
+        == Status::OK
+    {
+        rilu_murky::serial_write(b"RILU-KEVENT-POLLING\n");
+    } else {
+        rilu_murky::log_str(0, "rilu: kext poll scheduling failed");
+    }
+}
+
+/// One listener poll: enumerate, diff against host state, notify.
+/// Runs on the delayed `thread_call` worker (thread context).
+pub fn poll_kexts() {
+    if rilu_murky::kmod_list_head_addr() == 0 {
+        return; // no list to poll (host-mock / pre-Phase-A)
+    }
+    let Ok(enumerated) = kext::enumerate_loaded(&KernelMemory, rilu_murky::kmod_list_head_addr())
+    else {
+        return;
+    };
+    let (fresh, gone) = with_host(|state: &mut HostState| apply_enumeration(state, enumerated));
+    for info in &fresh {
+        crate::registry::notify_kext_loaded(info);
+    }
+    for id in &gone {
+        crate::registry::notify_kext_unloaded(*id);
+    }
+}
+
+/// Replace the loaded-kext table with a fresh enumeration and report
+/// the (new, removed) sets keyed by stable `kext_id`. Pure host logic
+/// over the state (memory access stays in the caller).
+fn apply_enumeration(
+    state: &mut HostState,
+    enumerated: alloc::vec::Vec<kext::LoadedKextInfo, KernelAlloc>,
+) -> (
+    alloc::vec::Vec<kext::LoadedKextInfo, KernelAlloc>,
+    alloc::vec::Vec<u64, KernelAlloc>,
+) {
+    let mut fresh: alloc::vec::Vec<kext::LoadedKextInfo, KernelAlloc> =
+        alloc::vec::Vec::new_in(KernelAlloc);
+    for info in &enumerated {
+        if !state.loaded_kexts.iter().any(|e| e.kext_id == info.kext_id)
+            && fresh.try_reserve(1).is_ok()
+        {
+            fresh.push(info.clone());
+        }
+    }
+    let mut gone: alloc::vec::Vec<u64, KernelAlloc> = alloc::vec::Vec::new_in(KernelAlloc);
+    for entry in &state.loaded_kexts {
+        if !enumerated.iter().any(|n| n.kext_id == entry.kext_id) && gone.try_reserve(1).is_ok() {
+            gone.push(entry.kext_id);
+        }
+    }
+    state.loaded_kexts = enumerated;
+    (fresh, gone)
+}
+
+/// Poll trampoline: poll once, then chain the next delayed poll.
+pub extern "C" fn kext_poll_trampoline(_param: *mut c_void, _arg: *mut c_void) {
+    poll_kexts();
+    if rilu_murky::schedule_once_delayed(kext_poll_trampoline, core::ptr::null_mut(), KEXT_POLL_NS)
+        != Status::OK
+    {
+        rilu_murky::log_str(0, "rilu: kext poll reschedule failed; listener stopped");
+    }
 }
 
 /// `thread_call` trampoline (safe body; called from murky's one-shot).
@@ -333,5 +413,52 @@ pub fn schedule_phase_b() -> Result<(), Status> {
             PHASE_B_SCHEDULED.store(false, Ordering::Release);
             Err(other)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fake(id: u64, name: &[u8]) -> kext::LoadedKextInfo {
+        let mut ident: alloc::vec::Vec<u8, KernelAlloc> = alloc::vec::Vec::new_in(KernelAlloc);
+        assert!(ident.try_reserve_exact(name.len()).is_ok());
+        ident.extend_from_slice(name);
+        kext::LoadedKextInfo {
+            kext_id: id,
+            load_tag: 0,
+            identifier: ident,
+            version: alloc::vec::Vec::new_in(KernelAlloc),
+            uuid: [0u8; 16],
+            size_bytes: 0,
+            addr: id,
+        }
+    }
+
+    #[test]
+    fn apply_enumeration_reports_fresh_and_gone_by_stable_id() {
+        let mut state = HostState::new();
+        let mut first: alloc::vec::Vec<kext::LoadedKextInfo, KernelAlloc> =
+            alloc::vec::Vec::new_in(KernelAlloc);
+        assert!(first.try_reserve_exact(2).is_ok());
+        first.push(fake(0x1000, b"com.example.A"));
+        first.push(fake(0x2000, b"com.example.B"));
+        let (fresh, gone) = apply_enumeration(&mut state, first);
+        assert_eq!(fresh.len(), 2);
+        assert_eq!(gone.len(), 0);
+
+        // Same ids, reversed order, B replaced by C: only C is fresh,
+        // only B is gone. Order-independence is the stable-id property.
+        let mut second: alloc::vec::Vec<kext::LoadedKextInfo, KernelAlloc> =
+            alloc::vec::Vec::new_in(KernelAlloc);
+        assert!(second.try_reserve_exact(2).is_ok());
+        second.push(fake(0x3000, b"com.example.C"));
+        second.push(fake(0x1000, b"com.example.A"));
+        let (fresh, gone) = apply_enumeration(&mut state, second);
+        assert_eq!(fresh.len(), 1);
+        assert_eq!(fresh.first().map(|f| f.kext_id), Some(0x3000));
+        assert_eq!(gone.len(), 1);
+        assert_eq!(gone.first().copied(), Some(0x2000));
+        assert_eq!(state.loaded_kexts.len(), 2);
     }
 }

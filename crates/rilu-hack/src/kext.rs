@@ -37,8 +37,8 @@ pub struct DeclaredDependency {
 /// Loaded-kext identity delivered to plugins (copied; host-owned memory).
 #[derive(Debug, Clone)]
 pub struct LoadedKextInfo {
-    /// Opaque handle (derived from load address + list generation;
-    /// the M2 registry replaces this with its table handles).
+    /// Opaque handle: the `kmod_info` entry address (stable for the
+    /// kext's loaded lifetime; used as the polling-diff key).
     pub kext_id: u64,
     /// Diagnostic load tag (kmod id).
     pub load_tag: u32,
@@ -160,7 +160,10 @@ pub fn enumerate_loaded<M: MemoryAccess>(
         };
         out.try_reserve(1).map_err(|_| Status::NO_MEMORY)?;
         out.push(LoadedKextInfo {
-            kext_id: current ^ u64::from(walked) << 56,
+            // Stable across enumerations (polling-listener diff key):
+            // the `kmod_info` entry address itself. Walk position is NOT
+            // mixed in — list order changes as kexts load/unload.
+            kext_id: current,
             load_tag,
             identifier,
             version,
