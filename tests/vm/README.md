@@ -1,69 +1,42 @@
-# tests/vm/
+# tests/vm/ — manual macOS boot test (LongQT pipeline)
 
-Manual macOS VM boot test for `Rilu.kext`, replicating the proven
-**LongQT-sea/OpenCore-ISO + macos-iso-builder** pipeline entirely from
-pinned public sources — no user-supplied disk image needed.
+Direct happy path, replicating the proven LongQT-sea setup:
 
-## Pipeline (all fetched at run time, pinned)
+1. **Recovery ISO** (`build-recovery-iso.sh`, macOS): pinned
+   `macrecovery.py` (OpenCorePkg 1.0.8) downloads Tahoe recovery from
+   Apple (`Mac-CFF7D910A743CAAF`, `-os latest`); `hdiutil makehybrid`
+   builds the ISO.
+2. **OpenCore** — LongQT `LongQT-OpenCore-v0.7.iso`, pinned by SHA-256
+   (`287328995d4198f1b05166f087d85bf7ef66bedafe150d17ad112ac8de60051d`).
+3. **Inject** (`inject.sh`): extract `BOOT.img`, copy `Rilu.kext` into
+   `EFI/OC/Kexts` (mtools), edit `config.plist` (disable stock
+   `Lilu.kext`; add Rilu `MinKernel 25.0.0`; boot-args
+   `-v keepsyms=1 debug=0x144`).
+4. **Boot** (`manual-test.sh`): QEMU/KVM q35 +
+   `Skylake-Client-v4,vendor=GenuineIntel` (LongQT guidance), OVMF,
+   BOOT.img virtio disk + recovery CD + scratch disk, AppleSMC,
+   headless serial-to-file.
+5. **Assert**: `rilu: loaded` in serial log or Rilu activity in the
+   framebuffer screendump (OCR); panic or timeout fails with logs.
 
-1. **Recovery ISO** — `build-recovery-iso.sh` (macOS host/CI):
-   `macrecovery.py` from OpenCorePkg `1.0.8` downloads the Tahoe
-   recovery `BaseSystem.dmg` from Apple's CDN (board `Mac-CFF7D910A743CAAF`,
-   `-os latest`), then `hdiutil makehybrid` builds `Tahoe_Recovery.iso`.
-   Cached weekly in CI.
-2. **OpenCore bootloader** — LongQT `LongQT-OpenCore-v0.7.iso`
-   (SHA-256 `287328995d4198f1b05166f087d85bf7ef66bedafe150d17ad112ac8de60051d`),
-   cached by hash in CI.
-3. **Injection** — `inject.sh`: extracts `BOOT.img` (FAT ESP) from the
-   ISO, copies `Rilu.kext` into `EFI/OC/Kexts` with mtools (no mount),
-   edits `config.plist` (disables stock `Lilu.kext` for a clean
-   single-framework proof, appends Rilu with `MinKernel 25.0.0`,
-   boot-args `-v keepsyms=1 debug=0x144`).
-4. **Boot** — `manual-test.sh`: QEMU/KVM q35, `Skylake-Client-v4,vendor=GenuineIntel`
-   (LongQT-recommended CPU, never `host` passthrough), OVMF pflash,
-   BOOT.img as virtio disk, recovery ISO as CD, scratch virtio disk,
-   AppleSMC device, serial-to-file + QEMU monitor socket.
-5. **Assertions** — serial log for `rilu: loaded` (primary), framebuffer
-   screendump + OCR every ~10 s (secondary; `-v` prints IOLog to the
-   display), panic detection, timeout with serial/OCR dump. Logs are
-   uploaded as CI artifacts on every manual run.
+## Run
 
-## Running
+GitHub: **Actions → VM manual test → Run workflow** (builds kext +
+recovery ISO on `macos-26-intel`, boots on Ubuntu/KVM, uploads logs).
 
-GitHub Actions: **Actions → VM manual test → Run workflow**.
-Locally (needs QEMU/KVM + mtools + p7zip):
+Locally:
 
 ```bash
-OUT=./Tahoe_Recovery.iso tests/vm/build-recovery-iso.sh   # macOS only
+tests/vm/build-recovery-iso.sh              # macOS host, -> ./Tahoe_Recovery.iso
 curl -fLO https://github.com/LongQT-sea/OpenCore-ISO/releases/download/v0.7/LongQT-OpenCore-v0.7.iso
 tests/vm/inject.sh LongQT-OpenCore-v0.7.iso /path/to/Rilu.kext /tmp/BOOT.img
 BOOT_IMG=/tmp/BOOT.img RECOVERY_ISO=./Tahoe_Recovery.iso tests/vm/manual-test.sh
-DRY_RUN=1 BOOT_IMG=... RECOVERY_ISO=... tests/vm/manual-test.sh   # print QEMU plan only
 ```
 
-## Speed
+Env: `VM_TIMEOUT` (600), `VM_MEMORY_MB` (8192), `VM_CPUS` (4),
+`OVMF_CODE`, `APPLESMC_OSK`, `WORKDIR` (`/tmp/rilu-vm`).
+Needs: KVM (`/dev/kvm`), `qemu-system-x86`, `qemu-efi-x86`, `7z`, `mtools`.
 
-- Recovery ISO: cached weekly in CI (Apple CDN download ~1 GB once).
-- LongQT ISO: 16 MB, cached by SHA-256.
-- Per-run state: fresh scratch disk + OVMF vars copy (seconds).
-- Boot-to-assert: Tahoe recovery under KVM, ~1–3 min typical.
-
-## Env knobs
-
-| Var | Default | Meaning |
-|---|---|---|
-| `BOOT_IMG` | required | injected OpenCore ESP image |
-| `RECOVERY_ISO` | required | Tahoe recovery ISO |
-| `VM_MEMORY_MB` / `VM_CPUS` | `8192` / `4` | guest resources |
-| `VM_TIMEOUT` | `600` | assertion timeout (seconds) |
-| `OVMF_CODE` | autodetect | OVMF firmware (apt: `qemu-efi-x86`) |
-| `APPLESMC_OSK` | public OSX-KVM value | AppleSMC key (override with your own) |
-| `ALLOW_TCG` | unset | `1` allows slow TCG when `/dev/kvm` absent |
-| `DRY_RUN` | unset | `1` prints the QEMU plan and exits |
-
-## Attribution
-
-OpenCore ISO: LongQT-sea/OpenCore-ISO (v0.7, see its license/attribution).
-Recovery download technique: LongQT-sea/macos-iso-builder +
-acidanthera/OpenCorePkg `macrecovery.py`. Rilu scripts in this
-directory are our own implementations of those proven steps.
+Attribution: OpenCore ISO LongQT-sea/OpenCore-ISO v0.7; recovery
+technique LongQT-sea/macos-iso-builder + acidanthera/OpenCorePkg
+`macrecovery.py`. Scripts here are our own implementations.
