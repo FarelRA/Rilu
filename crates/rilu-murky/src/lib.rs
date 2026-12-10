@@ -105,6 +105,11 @@ unsafe extern "C" {
     pub static mh_execute_header: u8;
     /// XNU `kmod`: head pointer variable for the loaded-kext list.
     pub static kmod: *mut c_void;
+    /// `IOKit` plane globals (`extern const IORegistryPlane *gIOServicePlane`,
+    /// `gIODTPlane`): pointer variables to the plane objects.
+    pub static gIOServicePlane: *const c_void;
+    /// Device-tree plane global (see `gIOServicePlane`).
+    pub static gIODTPlane: *const c_void;
 }
 
 /// Address of the running kernel's Mach-O header (0 when unavailable).
@@ -1108,6 +1113,34 @@ pub mod cpp {
         }
     }
 
+    /// `IORegistryEntry::fromPath(path, plane)` → retained entry or null.
+    /// The manifest's trailing params are the residual/fromEntry inputs
+    /// (all null = root-of-plane offset-free lookup, the Lilu call shape);
+    /// the entry comes back in rax as a pointer-sized `OSPtr` return.
+    #[must_use]
+    #[allow(clippy::not_unsafe_ptr_arg_deref)] // murky wrapper convention (see read_qword)
+    pub fn ioregistry_from_path(path: *const i8, plane: *const c_void) -> *mut c_void {
+        #[cfg(feature = "host-mock")]
+        {
+            let _ = (path, plane);
+            core::ptr::null_mut()
+        }
+        #[cfg(not(feature = "host-mock"))]
+        {
+            // SAFETY: path is a caller NUL-terminated string for the call;
+            // plane is a live plane object pointer (or null for prefix paths).
+            unsafe {
+                super::cpp_manifest::ioregistry_from_path(
+                    path,
+                    plane,
+                    core::ptr::null_mut(),
+                    core::ptr::null_mut(),
+                    core::ptr::null_mut(),
+                )
+            }
+        }
+    }
+
     /// `IORegistryEntry::getRegistryRoot()` → root entry (static).
     #[must_use]
     pub fn registry_root() -> *mut c_void {
@@ -1127,24 +1160,219 @@ pub mod cpp {
 //
 // Policy (capabilities, allowlists, path rules, buffer semantics) lives
 // in `rilu-hack::services`. The murky backends below are the kernel-IO
-// edge: IORegistry/EFI/NVRAM require vtable dispatch or the validated
-// EFI trampoline (experiment E6) and fail closed with `UNSUPPORTED`
-// until a DUT proves them. The vnode file backend follows Lilu's
-// `kern_file.cpp` pattern (`vnode_lookup` + `uio_create`/`UIO_SYSSPACE` +
-// `VNOP_READ`) and is guest-proven (see `tests/vm/manual-test.sh`).
+// edge. The vnode file backend follows Lilu's `kern_file.cpp` pattern
+// (`vnode_lookup` + `uio_create`/`UIO_SYSSPACE` + `VNOP_READ`) and is
+// guest-proven. The device backend performs Itanium vtable dispatch
+// whose slot displacements were measured in the golden Lilu binary
+// (experiment E6, see the slot consts below) — never guessed from
+// headers. EFI/NVRAM still fail closed with `UNSUPPORTED` pending
+// their own E6 proofs.
 
-/// Device backend placeholder (`IORegistry` vtable = E6).
+/// Itanium vtable byte displacements (from the vptr, = 16 + 8·slot),
+/// measured at golden-Lilu call sites (`x86_64` slice disassembly):
+/// `IORegistryEntry::getProperty(const char*)` (slot 85; seen at
+/// `call [rax+0x2b8]` for keys "IOPCIConfigured"/"firmware-vendor"/"board-id").
+#[cfg(not(feature = "host-mock"))]
+const SLOT_GET_PROPERTY: usize = 0x2b8;
+/// `OSData::getLength() const -> UInt32` (slot 38; `call [rax+0x140]`).
+#[cfg(not(feature = "host-mock"))]
+const SLOT_OSDATA_GET_LENGTH: usize = 0x140;
+/// `OSData::getBytesNoCopy() const -> const void*` (slot 45; `call [rax+0x178]`).
+#[cfg(not(feature = "host-mock"))]
+const SLOT_OSDATA_GET_BYTES: usize = 0x178;
+/// `OSObject::release() const` (slot 3; `call [rax+0x28]` on the
+/// `fromPath` entry at function cleanup).
+#[cfg(not(feature = "host-mock"))]
+const SLOT_RELEASE: usize = 0x28;
+
+/// Read the function pointer at `obj`'s vtable + `disp` and call it as
+/// `fn(this, arg) -> usize`-shaped signatures via transmute at the
+/// call sites below (each site documents its exact signature).
+///
+/// # Safety
+/// `obj` must be a live `IOKit` object whose class vtable is at least
+/// `disp + 8` bytes; `disp` must be a measured slot for that class.
+#[cfg(not(feature = "host-mock"))]
+#[allow(clippy::cast_ptr_alignment)] // vtable entries are 8-aligned by construction; read_unaligned used regardless
+unsafe fn vcall_at(obj: *mut c_void, disp: usize) -> u64 {
+    // SAFETY: per caller contract; vptr is the first qword of the object.
+    unsafe {
+        let vptr = core::ptr::read(obj.cast::<*const u8>());
+        let slot = vptr.add(disp);
+        core::ptr::read_unaligned(slot.cast::<u64>())
+    }
+}
+
+/// Device backend over `IORegistry` (`fromPath` + measured vtable slots).
+/// v1 returns byte properties (`OSData`) only; other object kinds fail
+/// closed with `UNSUPPORTED` (verified by vptr comparison against a
+/// freshly allocated `OSData` probe, no cast machinery needed).
+/// Thread context: registry access may sleep.
 #[derive(Debug, Clone, Copy)]
 pub struct MurkyDeviceBackend;
+
+#[cfg(not(feature = "host-mock"))]
+fn murky_plane_lookup(path_c: &[u8], plane: *const c_void) -> *mut c_void {
+    // SAFETY: path_c is NUL-terminated stack storage for the call.
+    cpp::ioregistry_from_path(path_c.as_ptr().cast::<i8>(), plane)
+}
+
+#[cfg(not(feature = "host-mock"))]
+fn murky_release(obj: *mut c_void) {
+    if obj.is_null() {
+        return;
+    }
+    let f: unsafe extern "C" fn(*mut c_void) =
+        // SAFETY: slot 3 measured as OSObject::release() in Lilu; obj is a
+        // live retained IOKit object (fromPath/OSData::withBytes).
+        unsafe { core::mem::transmute::<u64, unsafe extern "C" fn(*mut c_void)>(vcall_at(obj, SLOT_RELEASE)) };
+    // SAFETY: per the slot contract above.
+    unsafe { f(obj) };
+}
 
 impl rilu_pristine::services::DeviceBackend for MurkyDeviceBackend {
     fn property(
         &self,
-        _device_path: &str,
-        _key: &str,
-        _out: &mut [u8],
+        device_path: &str,
+        key: &str,
+        out: &mut [u8],
     ) -> Result<rilu_pristine::services::BackendRead, rilu_abi::Status> {
-        Err(rilu_abi::Status::UNSUPPORTED)
+        #[cfg(feature = "host-mock")]
+        {
+            let _ = (device_path, key, out);
+            Err(rilu_abi::Status::UNSUPPORTED)
+        }
+        #[cfg(not(feature = "host-mock"))]
+        {
+            murky_device_property_inner(device_path, key, out)
+        }
+    }
+}
+
+/// Inner device-property sequence with plane/entry/prop lifetimes managed here.
+#[cfg(not(feature = "host-mock"))]
+fn murky_device_property_inner(
+    device_path: &str,
+    key: &str,
+    out: &mut [u8],
+) -> Result<rilu_pristine::services::BackendRead, rilu_abi::Status> {
+    {
+        use rilu_abi::Status;
+        use rilu_pristine::services::BackendRead;
+        // Optional "Plane:path" prefix selects the plane; default is
+        // IOService with IODeviceTree fallback (v1 selection rule).
+        let (dt_first, path_part): (bool, &str) =
+            if let Some(rest) = device_path.strip_prefix("IODeviceTree:") {
+                (true, rest)
+            } else if let Some(rest) = device_path.strip_prefix("IOService:") {
+                (false, rest)
+            } else {
+                (false, device_path)
+            };
+        let mut cpath = [0u8; 257];
+        let pb = path_part.as_bytes();
+        if pb.len() > 256 || pb.contains(&0) {
+            return Err(Status::INVALID_ARGUMENT);
+        }
+        if let Some(dst) = cpath.get_mut(..pb.len()) {
+            dst.copy_from_slice(pb);
+        }
+        let mut ckey = [0u8; 257];
+        let kb = key.as_bytes();
+        if kb.len() > 256 || kb.contains(&0) {
+            return Err(Status::INVALID_ARGUMENT);
+        }
+        if let Some(dst) = ckey.get_mut(..kb.len()) {
+            dst.copy_from_slice(kb);
+        }
+        // SAFETY: plane globals are live pointer variables; read them
+        // for the lookup calls below.
+        let (svc_plane, dt_plane) = unsafe {
+            (
+                core::ptr::read(core::ptr::addr_of!(gIOServicePlane)),
+                core::ptr::read(core::ptr::addr_of!(gIODTPlane)),
+            )
+        };
+        let (first, second) = if dt_first {
+            (dt_plane, svc_plane)
+        } else {
+            (svc_plane, dt_plane)
+        };
+        let mut entry = murky_plane_lookup(&cpath, first);
+        if entry.is_null() {
+            entry = murky_plane_lookup(&cpath, second);
+        }
+        if entry.is_null() {
+            return Err(Status::NOT_FOUND);
+        }
+        // getProperty(key) via measured slot 85.
+        let get_prop: unsafe extern "C" fn(*mut c_void, *const i8) -> *mut c_void =
+                // SAFETY: slot 0x2b8 measured in golden Lilu for this signature.
+                unsafe {
+                    core::mem::transmute::<
+                        u64,
+                        unsafe extern "C" fn(*mut c_void, *const i8) -> *mut c_void,
+                    >(vcall_at(entry, SLOT_GET_PROPERTY))
+                };
+        // SAFETY: entry is a live retained registry entry; ckey is
+        // NUL-terminated stack storage for the call.
+        let prop = unsafe { get_prop(entry, ckey.as_ptr().cast::<i8>()) };
+        if prop.is_null() {
+            murky_release(entry);
+            return Err(Status::NOT_FOUND);
+        }
+        // OSData verification: compare vptrs with a fresh OSData probe.
+        let probe_src = [0u8; 1];
+        // SAFETY: probe_src lives for the call; withBytes copies it.
+        let probe = unsafe { cpp::osdata_with_bytes(probe_src.as_ptr().cast::<c_void>(), 1) };
+        if probe.is_null() {
+            murky_release(entry);
+            return Err(Status::IO);
+        }
+        // SAFETY: probe/prop are live OSObjects; first qword is the vptr.
+        let (probe_vptr, prop_vptr) = unsafe {
+            (
+                core::ptr::read(probe.cast::<*const u8>()),
+                core::ptr::read(prop.cast::<*const u8>()),
+            )
+        };
+        murky_release(probe);
+        if probe_vptr != prop_vptr {
+            murky_release(entry);
+            return Err(Status::UNSUPPORTED);
+        }
+        let get_len: unsafe extern "C" fn(*mut c_void) -> u32 =
+                // SAFETY: slot 0x140 measured as OSData::getLength.
+                unsafe { core::mem::transmute::<u64, unsafe extern "C" fn(*mut c_void) -> u32>(vcall_at(prop, SLOT_OSDATA_GET_LENGTH)) };
+        // SAFETY: prop verified OSData above and owned by entry (alive).
+        let len = unsafe { get_len(prop) };
+        let len_usize = usize::try_from(len).unwrap_or(usize::MAX);
+        if len_usize > out.len() {
+            murky_release(entry);
+            return Ok(BackendRead::TooSmall(len_usize));
+        }
+        let get_bytes: unsafe extern "C" fn(*mut c_void) -> *const u8 =
+                // SAFETY: slot 0x178 measured as OSData::getBytesNoCopy.
+                unsafe {
+                    core::mem::transmute::<
+                        u64,
+                        unsafe extern "C" fn(*mut c_void) -> *const u8,
+                    >(vcall_at(prop, SLOT_OSDATA_GET_BYTES))
+                };
+        // SAFETY: prop verified OSData; bytes owned by prop/entry.
+        let bytes = unsafe { get_bytes(prop) };
+        if bytes.is_null() && len_usize > 0 {
+            murky_release(entry);
+            return Err(Status::IO);
+        }
+        if len_usize > 0 {
+            // SAFETY: bytes points to len readable bytes owned by prop;
+            // out is the caller's live writable buffer; copy before
+            // releasing the entry that owns prop.
+            unsafe { core::ptr::copy_nonoverlapping(bytes, out.as_mut_ptr(), len_usize) };
+        }
+        murky_release(entry);
+        Ok(BackendRead::Done(len_usize))
     }
 }
 

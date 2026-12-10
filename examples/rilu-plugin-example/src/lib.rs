@@ -41,7 +41,7 @@ pub struct Example {
 #[rilu_plugin(
     id = "dev.rilu.plugin.example",
     name = "Example",
-    capabilities = "kernel_patch, symbol_read, boot_args, file_read",
+    capabilities = "kernel_patch, symbol_read, boot_args, file_read, device_info",
     deps = [
         ("com.apple.driver.AppleACPIPlatform", "", ""),
         ("com.apple.iokit.IOPCIFamily", "", ""),
@@ -108,6 +108,20 @@ impl Plugin for Example {
             ctx.log_info("PLUGIN-FILEREAD-OK");
         } else {
             ctx.log_info("PLUGIN-FILEREAD-NOTFOUND-ALL");
+        }
+        // Device-backend guest proof (M3/E6): Lilu's /efi DT-plane pattern.
+        // Positive: firmware-vendor OSData on the /efi entry. Negative:
+        // missing key on the same entry must fail with NOT_FOUND.
+        let mut devbuf = [0u8; 64];
+        match ctx.device_property("/efi", "firmware-vendor", &mut devbuf) {
+            Ok(_) => ctx.log_info("PLUGIN-DEV-OK"),
+            Err(Status::INVALID_ARGUMENT) => ctx.log_info("PLUGIN-DEV-BIG"),
+            Err(_) => ctx.log_info("PLUGIN-DEV-MISS"),
+        }
+        match ctx.device_property("/efi", "rilu-missing-key-9f3a", &mut devbuf) {
+            Err(Status::NOT_FOUND) => ctx.log_info("PLUGIN-DEV-MISSING"),
+            Err(_) => ctx.log_info("PLUGIN-DEV-MISSING-WRONGSTATUS"),
+            Ok(_) => ctx.log_info("PLUGIN-DEV-MISSING-UNEXPECTED-OK"),
         }
         Ok(())
     }
