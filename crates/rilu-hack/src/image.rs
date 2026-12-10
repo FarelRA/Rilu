@@ -128,6 +128,7 @@ pub fn parse_image<M: MemoryAccess>(mem: &M, base: u64) -> Result<ImageInfo, Sta
         return Err(Status::NOT_FOUND);
     }
     let magic = read_u32(mem, base)?;
+    rilu_murky::serial_write(b"RILU-PARSE-MAGIC-OK\n");
     if magic != MH_MAGIC_64 {
         return Err(Status::NOT_FOUND);
     }
@@ -303,6 +304,7 @@ pub fn parse_image<M: MemoryAccess>(mem: &M, base: u64) -> Result<ImageInfo, Sta
         off = off.checked_add(cmdsize64).ok_or(Status::INVALID_ARGUMENT)?;
     }
 
+    rilu_murky::serial_write(b"RILU-PARSE-CMDS-OK\n");
     let linked_text = text_vmaddr.unwrap_or(0);
     let slide = base.wrapping_sub(linked_text);
     Ok(ImageInfo {

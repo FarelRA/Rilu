@@ -80,6 +80,18 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     if base == 0 {
         return Err(Status::NOT_FOUND);
     }
+    {
+        // Debug: dump the resolved kernel base to serial (hex).
+        let mut hexbuf = [b'R', b'I', b'L', b'U', b'-', b'B', b'A', b'S', b'E', b'=', b'0', b'x'];
+        let mut v = base;
+        for i in (0..16).rev() {
+            let digit = (v & 0xf) as u8;
+            hexbuf[12 + i] = if digit < 10 { b'0' + digit } else { b'a' + digit - 10 };
+            v >>= 4;
+        }
+        rilu_murky::serial_write(&hexbuf);
+        rilu_murky::serial_write(b"\n");
+    }
     rilu_murky::serial_write(b"RILU-AFTER-KHDR\n");
     rilu_murky::log_str(2, "rilu: phase A parsing kernel image");
     let img = image::parse_image(&mem, base)?;
