@@ -85,7 +85,7 @@ PY
         fi
     fi
     kill -0 "$QEMU_PID" 2>/dev/null || break
-    sleep 10
+    sleep 3
 done
 
 kill "$QEMU_PID" 2>/dev/null || true

@@ -28,11 +28,11 @@ on:
         default: true
         type: boolean
       mode:
-        description: "inject | keep-lilu | config-only (disable Lilu, no Rilu entry)"
+        description: "inject | keep-lilu | config-only | disabled (Rilu entry off)"
         required: false
         default: "inject"
         type: choice
-        options: [inject, keep-lilu, config-only]
+        options: [inject, keep-lilu, config-only, disabled]
 
 permissions:
   contents: read
