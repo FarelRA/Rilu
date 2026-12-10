@@ -17,6 +17,11 @@ on:
         required: false
         default: "600"
         type: string
+      bootargs_extra:
+        description: "Extra boot-args appended by inject.sh (e.g. rilu.phasea=0)"
+        required: false
+        default: ""
+        type: string
       inject_rilu:
         description: "Inject Rilu.kext (false = stock LongQT/Lilu control boot)"
         required: false
@@ -116,6 +121,8 @@ jobs:
           name: Tahoe-recovery-iso
           path: ${{ runner.temp }}/recovery
       - name: Inject Rilu.kext into OpenCore BOOT.img
+        env:
+          RILU_BOOTARGS_EXTRA: ${{ inputs.bootargs_extra }}
         run: |
           chmod +x tests/vm/inject.sh tests/vm/manual-test.sh
           # upload-artifact strips the .kext dir itself; bundle root is
@@ -135,6 +142,8 @@ jobs:
               "${{ runner.temp }}/BOOT.img"
           fi
       - name: Boot Tahoe recovery with Rilu.kext (KVM)
+        env:
+          RILU_BOOTARGS_EXTRA: ${{ inputs.bootargs_extra }}
         env:
           BOOT_IMG: ${{ runner.temp }}/BOOT.img
           RECOVERY_ISO: ${{ runner.temp }}/recovery/Tahoe_Recovery.iso

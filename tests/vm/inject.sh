@@ -57,7 +57,8 @@ if mode != "config-only" and not any(e.get("BundlePath") == "Rilu.kext" for e in
     })
 nv = cfg.setdefault("NVRAM", {}).setdefault("Add", {}).setdefault(
     "7C436110-AB2A-4BBB-A880-0A28C84DAF11", {})
-nv["boot-args"] = "-v keepsyms=1 debug=0x144"
+extra = os.environ.get("RILU_BOOTARGS_EXTRA", "").strip()
+nv["boot-args"] = "-v keepsyms=1 debug=0x144" + (f" {extra}" if extra else "")
 # Serial console: kernel IOLog/printf to COM1 like efiboot already does.
 cfg.setdefault("Misc", {}).setdefault("Serial", {})["Init"] = True
 with open(path, "wb") as f:
