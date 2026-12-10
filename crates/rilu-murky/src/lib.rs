@@ -21,10 +21,15 @@
 // carries a SAFETY comment. Arithmetic allowances are per-function.
 #![allow(clippy::as_conversions)]
 
-use core::ffi::{c_char, c_void};
+extern crate alloc;
+
+#[cfg(not(feature = "host-mock"))]
+use core::ffi::c_char;
+use core::ffi::c_void;
 use core::mem::size_of;
 use core::ptr::NonNull;
 
+#[cfg(not(feature = "host-mock"))]
 unsafe extern "C" {
     /// XNU `kern_os_malloc` (`libkern/kalloc.c`): `Z_WAITOK_ZERO`, may sleep.
     pub fn kern_os_malloc(size: usize) -> *mut c_void;
@@ -34,7 +39,164 @@ unsafe extern "C" {
     pub fn IOLog(fmt: *const c_char, ...);
     /// XNU `panic` (printf-style, noreturn).
     pub fn panic(fmt: *const c_char, ...) -> !;
+    /// XNU `mp_cpus_call`: run `func(arg)` on every CPU, wait for completion.
+    pub fn mp_cpus_call(func: unsafe extern "C" fn(*mut c_void), arg: *mut c_void) -> i32;
+    /// XNU `mp_ncpus`: number of processors (read-only after boot).
+    pub static mp_ncpus: u32;
+    /// XNU `thread_call_allocate`.
+    pub fn thread_call_allocate() -> *mut c_void;
+    /// XNU `thread_call_setup`.
+    pub fn thread_call_setup(
+        param: *mut c_void,
+        func: unsafe extern "C" fn(*mut c_void, *mut c_void),
+        arg: *mut c_void,
+    );
+    /// XNU `thread_call_enter`.
+    pub fn thread_call_enter(param: *mut c_void);
+    /// XNU `thread_call_free`.
+    pub fn thread_call_free(param: *mut c_void);
+    /// XNU `PE_parse_boot_argn`: 1 (non-zero) when the arg is present.
+    pub fn PE_parse_boot_argn(name: *const c_char, arg: *mut c_void, size: *mut i32) -> u32;
+    /// XNU `mach_absolute_time`.
+    pub fn mach_absolute_time() -> u64;
+    /// XNU `IOSimpleLockAlloc`.
+    pub fn IOSimpleLockAlloc() -> *mut c_void;
+    /// XNU `IOSimpleLockLock`.
+    pub fn IOSimpleLockLock(lock: *mut c_void);
+    /// XNU `IOSimpleLockUnlock`.
+    pub fn IOSimpleLockUnlock(lock: *mut c_void);
+    /// XNU `IOSimpleLockFree`.
+    pub fn IOSimpleLockFree(lock: *mut c_void);
+    /// Kernel Mach-O header (defined by the kernel image; its address is
+    /// the kernel base including the KASLR slide).
+    pub static mh_execute_header: u8;
+    /// XNU `kmod`: head pointer variable for the loaded-kext list.
+    pub static kmod: *mut c_void;
 }
+
+/// Address of the running kernel's Mach-O header (0 when unavailable).
+#[must_use]
+pub fn kernel_header_addr() -> u64 {
+    #[cfg(feature = "host-mock")]
+    {
+        0
+    }
+    #[cfg(not(feature = "host-mock"))]
+    {
+        // SAFETY: address-of a defined kernel symbol; the value is the
+        // slide-adjusted header address kxld/XNU resolved at load.
+        core::ptr::addr_of!(mh_execute_header).expose_provenance() as u64
+    }
+}
+
+/// Address **of the variable** holding the first `kmod_info` pointer
+/// (0 when unavailable). Callers read the pointer value from memory.
+#[must_use]
+pub fn kmod_list_head_addr() -> u64 {
+    #[cfg(feature = "host-mock")]
+    {
+        0
+    }
+    #[cfg(not(feature = "host-mock"))]
+    {
+        // SAFETY: as kernel_header_addr.
+        core::ptr::addr_of!(kmod).expose_provenance() as u64
+    }
+}
+
+/// Schedule `func(param, arg)` once on a kernel thread via `thread_call`.
+/// The `thread_call` allocation is intentionally leaked (one-shot boot
+/// use; freeing rules for a still-running callback would be racy).
+/// Returns `UNSUPPORTED` when allocation fails (host-mock: runs inline).
+// The pointer contract is documented on this function: `func` must be a
+// valid trampoline and `arg` must outlive the one-shot callback (boot
+// trampolines pass null). Flagged here rather than making every caller
+// unsafe for a one-shot boot primitive.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn schedule_once(
+    func: unsafe extern "C" fn(*mut c_void, *mut c_void),
+    arg: *mut c_void,
+) -> rilu_abi::Status {
+    #[cfg(feature = "host-mock")]
+    {
+        // SAFETY: in the single-threaded host model the callback runs now;
+        // function pointers passed here are the caller's trampolines.
+        unsafe { func(core::ptr::null_mut(), arg) };
+        rilu_abi::Status::OK
+    }
+    #[cfg(not(feature = "host-mock"))]
+    {
+        // SAFETY: thread_call_allocate/setup/enter per XNU contracts; the
+        // param allocation outlives the callback by intentional leak.
+        unsafe {
+            let param = thread_call_allocate();
+            if param.is_null() {
+                return rilu_abi::Status::NO_MEMORY;
+            }
+            thread_call_setup(param, func, arg);
+            thread_call_enter(param);
+        }
+        rilu_abi::Status::OK
+    }
+}
+
+/// Host-mock FFI backing store (test-only bump heap; freed memory leaks by
+/// design — tests are short-lived and bounded).
+#[cfg(feature = "host-mock")]
+mod host_mock {
+    use core::cell::UnsafeCell;
+    use core::ffi::{c_char, c_void};
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Heap(UnsafeCell<[u8; 4 * 1024 * 1024]>);
+    // SAFETY: bump allocation serializes through `off` fetch_add with
+    // AcqRel ordering; each returned slice is disjoint.
+    unsafe impl Sync for Heap {}
+    static HEAP: Heap = Heap(UnsafeCell::new([0; 4 * 1024 * 1024]));
+    static OFF: AtomicUsize = AtomicUsize::new(0);
+
+    /// Mock `kern_os_malloc`: 16-byte-aligned bump allocation, null on OOM.
+    #[must_use]
+    pub fn kern_os_malloc(size: usize) -> *mut c_void {
+        let want = match size.checked_add(15) {
+            Some(v) => v & !15,
+            None => usize::MAX,
+        };
+        let start = OFF.fetch_add(want, Ordering::AcqRel);
+        if start
+            .checked_add(want)
+            .is_none_or(|end| end > 4 * 1024 * 1024)
+        {
+            return core::ptr::null_mut();
+        }
+        // SAFETY: the bump window [start, start+size) is exclusively ours.
+        unsafe { HEAP.0.get().cast::<u8>().add(start) }.cast()
+    }
+
+    /// Mock `kern_os_free`: intentionally leaks (documented above).
+    pub fn kern_os_free(_ptr: *mut c_void) {}
+
+    /// Mock `IOLog`: discards output.
+    ///
+    /// # Safety
+    /// Variadic C arguments are ignored; callers keep the real linkage
+    /// contract (format pointer valid for the call).
+    #[allow(non_snake_case)] // C ABI name
+    pub unsafe extern "C" fn IOLog(_fmt: *const c_char, _: ...) {}
+
+    /// Mock `panic`: spins forever (noreturn), as the real one never returns.
+    ///
+    /// # Safety
+    /// Never returns; the format pointer is never dereferenced.
+    pub unsafe extern "C" fn panic(_fmt: *const c_char, _: ...) -> ! {
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+}
+
+#[cfg(feature = "host-mock")]
+pub use host_mock::{IOLog, kern_os_free, kern_os_malloc, panic};
 
 /// Header word stored immediately before every allocation interior.
 pub const HDR: usize = size_of::<usize>();
@@ -157,4 +319,461 @@ unsafe impl core::alloc::Allocator for KernelAlloc {
             Ok(new)
         }
     }
+}
+
+// ---- sync: short critical-section spinlock (const-constructible) -----------
+
+/// Spinlock for brief, non-sleeping critical sections only. Holding it
+/// across any call that may sleep (allocation, rendezvous, logging) is a
+/// contract violation: the holder would deadlock other CPUs.
+pub struct SpinLock<T> {
+    locked: core::sync::atomic::AtomicBool,
+    cell: core::cell::UnsafeCell<T>,
+}
+
+// SAFETY: every `&T`/`&mut T` handed out is produced by `lock()`, which
+// holds the atomic spinlock for the guard's lifetime; the UnsafeCell is
+// only dereferenced by the guard. T itself crosses threads only via lock().
+unsafe impl<T: Send> Sync for SpinLock<T> {}
+// SAFETY: moving the lock moves the cell; no other thread can hold a
+// reference across the move (guards borrow the lock).
+unsafe impl<T: Send> Send for SpinLock<T> {}
+
+impl<T> SpinLock<T> {
+    /// Const-constructible lock wrapping `value` (usable in statics).
+    pub const fn new(value: T) -> Self {
+        Self {
+            locked: core::sync::atomic::AtomicBool::new(false),
+            cell: core::cell::UnsafeCell::new(value),
+        }
+    }
+
+    /// Acquire the lock, spinning with `pause` until free.
+    #[must_use]
+    pub fn lock(&self) -> SpinGuard<'_, T> {
+        use core::sync::atomic::Ordering;
+        loop {
+            if self
+                .locked
+                .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+                .is_ok()
+            {
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        SpinGuard { lock: self }
+    }
+}
+
+impl<T> core::fmt::Debug for SpinLock<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SpinLock").finish_non_exhaustive()
+    }
+}
+
+/// Guard returned by [`SpinLock::lock`]; unlocks on drop.
+pub struct SpinGuard<'a, T> {
+    lock: &'a SpinLock<T>,
+}
+
+impl<T> core::ops::Deref for SpinGuard<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        // SAFETY: the spinlock is held for this guard's whole lifetime, so
+        // no other thread can mutate the cell concurrently; aligned access
+        // is guaranteed by UnsafeCell<T> being a valid T allocation.
+        unsafe { &*self.lock.cell.get() }
+    }
+}
+
+impl<T> core::ops::DerefMut for SpinGuard<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        // SAFETY: as Deref, plus &mut self guarantees exclusive guard access.
+        unsafe { &mut *self.lock.cell.get() }
+    }
+}
+
+impl<T> core::fmt::Debug for SpinGuard<'_, T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SpinGuard").finish_non_exhaustive()
+    }
+}
+
+impl<T> Drop for SpinGuard<'_, T> {
+    fn drop(&mut self) {
+        self.lock
+            .locked
+            .store(false, core::sync::atomic::Ordering::Release);
+    }
+}
+
+// ---- log / boot args / cpu ---------------------------------------------------
+
+/// Log a message at `level` (0 error .. 4 trace) via `IOLog`.
+/// The string is passed with precision (`%.*s`); no copy is made.
+pub fn log_str(_level: u32, msg: &str) {
+    let len = i32::try_from(msg.len()).unwrap_or(i32::MAX);
+    // SAFETY: `msg` is a live &str for the call; IOLog reads exactly `len`
+    // bytes via the precision specifier. The level is encoded by the caller
+    // in the message (kernel IOLog has no levels; host prefixes instead).
+    unsafe {
+        IOLog(c"%.*s".as_ptr(), len, msg.as_ptr());
+    }
+}
+
+/// Boot-arg presence/value lookup via `PE_parse_boot_argn`.
+/// Returns `Some(len)` bytes written when present, `None` when absent.
+/// `buf` must be writable for `buf.len()` bytes.
+#[must_use]
+pub fn boot_arg(name: &str, buf: &mut [u8]) -> Option<usize> {
+    #[cfg(feature = "host-mock")]
+    {
+        let _ = (name, buf);
+        None
+    }
+    #[cfg(not(feature = "host-mock"))]
+    {
+        // SAFETY: name is a NUL-free &str from our own literals; append NUL by
+        // using a fixed-size stack buffer copy with checked bounds.
+        let mut fixed = [0u8; 64];
+        let bytes = name.as_bytes();
+        if bytes.len() >= fixed.len() || bytes.contains(&0) {
+            return None;
+        }
+        fixed.get_mut(..bytes.len())?.copy_from_slice(bytes);
+        let mut size: i32 = i32::try_from(buf.len()).unwrap_or(i32::MAX);
+        // SAFETY: `fixed` is a live NUL-terminated C string for the call;
+        // `buf` is writable for `size` bytes; size is in/out per XNU API.
+        let found = unsafe {
+            PE_parse_boot_argn(
+                fixed.as_ptr().cast(),
+                buf.as_mut_ptr().cast(),
+                core::ptr::addr_of_mut!(size),
+            )
+        };
+        if found != 0 && size > 0 {
+            usize::try_from(size).ok().filter(|v| *v <= buf.len())
+        } else {
+            None
+        }
+    }
+}
+
+/// Number of CPUs (`mp_ncpus`), or 0 when unavailable.
+#[must_use]
+pub fn cpu_count() -> u32 {
+    #[cfg(feature = "host-mock")]
+    {
+        1
+    }
+    #[cfg(not(feature = "host-mock"))]
+    {
+        // SAFETY: `mp_ncpus` is a kernel-initialized read-only-after-boot
+        // variable; a plain read of the aligned u32 is the XNU idiom.
+        unsafe { core::ptr::addr_of!(mp_ncpus).read() }
+    }
+}
+
+/// Monotonic absolute time in machine ticks (host-mock: always 0).
+#[must_use]
+pub fn now_ticks() -> u64 {
+    #[cfg(feature = "host-mock")]
+    {
+        0
+    }
+    #[cfg(not(feature = "host-mock"))]
+    {
+        // SAFETY: mach_absolute_time is a pure counter read.
+        unsafe { mach_absolute_time() }
+    }
+}
+
+// ---- data write-protect (CR0.WP) --------------------------------------------
+
+#[cfg(not(feature = "host-mock"))]
+fn read_cr0() -> u64 {
+    let cr0: u64;
+    // SAFETY: reading CR0 has no side effects.
+    unsafe {
+        core::arch::asm!("mov {}, cr0", out(reg) cr0, options(nomem, nostack));
+    }
+    cr0
+}
+
+#[cfg(not(feature = "host-mock"))]
+fn write_cr0(value: u64) {
+    // SAFETY: caller guarantees `value` is a sane CR0 (derived from a
+    // read-modify-write of the live CR0 with only WP bit 16 toggled).
+    unsafe {
+        core::arch::asm!("mov cr0, {}", in(reg) value, options(nomem, nostack));
+    }
+}
+
+/// Run `f` with CR0.WP cleared, then restore and verify the original CR0.
+/// **Data patches only** — text patches must use the CPU rendezvous.
+pub fn with_writable<R>(f: impl FnOnce() -> R) -> R {
+    #[cfg(feature = "host-mock")]
+    {
+        f()
+    }
+    #[cfg(not(feature = "host-mock"))]
+    {
+        let original = read_cr0();
+        write_cr0(original & !(1u64 << 16));
+        let result = f();
+        write_cr0(original);
+        debug_assert_eq!(read_cr0(), original, "CR0 restore verify failed");
+        result
+    }
+}
+
+// ---- kernel memory (pristine MemoryAccess over raw kernel pointers) --------
+
+/// Real kernel memory access. Addresses are absolute kernel virtual
+/// addresses already validated by `rilu-hack` against image regions;
+/// murky performs the raw copy. Data writes go through CR0.WP clearing.
+#[derive(Debug, Clone, Copy)]
+pub struct KernelMemory;
+
+impl rilu_pristine::journal::MemoryAccess for KernelMemory {
+    fn read_bytes(&self, addr: u64, out: &mut [u8]) -> Result<(), rilu_abi::Status> {
+        if addr == 0 || out.is_empty() {
+            return Err(rilu_abi::Status::INVALID_ARGUMENT);
+        }
+        // SAFETY: caller (hack) validated [addr, addr+len) lies inside a
+        // mapped kernel/kext region; `out` is a valid writable slice.
+        unsafe {
+            core::ptr::copy_nonoverlapping(addr as *const u8, out.as_mut_ptr(), out.len());
+        }
+        Ok(())
+    }
+
+    fn write_bytes(&self, addr: u64, bytes: &[u8]) -> Result<(), rilu_abi::Status> {
+        if addr == 0 || bytes.is_empty() {
+            return Err(rilu_abi::Status::INVALID_ARGUMENT);
+        }
+        with_writable(|| {
+            // SAFETY: same region contract as read_bytes; WP cleared above.
+            unsafe {
+                core::ptr::copy_nonoverlapping(bytes.as_ptr(), addr as *mut u8, bytes.len());
+            }
+        });
+        Ok(())
+    }
+}
+
+// ---- CPU rendezvous for text patches ------------------------------------------
+
+#[cfg(not(feature = "host-mock"))]
+struct RendezvousState {
+    acks: core::sync::atomic::AtomicU32,
+    release: core::sync::atomic::AtomicBool,
+    done: core::sync::atomic::AtomicBool,
+    #[allow(dead_code)] // retained for guard diagnostics
+    ncpus: u32,
+}
+
+#[cfg(not(feature = "host-mock"))]
+struct RendezvousGuardImpl {
+    state: *mut RendezvousState,
+    thread_param: *mut c_void,
+}
+
+// SAFETY: the guard is the sole owner of the state from quiesce() until
+// release; the helper thread only touches it through the atomic fields.
+#[cfg(not(feature = "host-mock"))]
+unsafe impl Send for RendezvousGuardImpl {}
+
+#[cfg(not(feature = "host-mock"))]
+impl rilu_pristine::journal::RendezvousGuard for RendezvousGuardImpl {
+    fn release(&mut self) {
+        self.finish();
+    }
+}
+
+#[cfg(not(feature = "host-mock"))]
+impl RendezvousGuardImpl {
+    fn finish(&mut self) {
+        if self.state.is_null() {
+            return;
+        }
+        // SAFETY: state is owned by this guard (allocated in quiesce,
+        // freed below after the helper thread signals done).
+        unsafe {
+            (*self.state)
+                .release
+                .store(true, core::sync::atomic::Ordering::Release);
+            // Bounded wait for the helper's mp_cpus_call to return.
+            let mut spins = 0u32;
+            while !(*self.state)
+                .done
+                .load(core::sync::atomic::Ordering::Acquire)
+                && spins < 10_000_000
+            {
+                core::hint::spin_loop();
+                spins = spins.wrapping_add(1);
+            }
+            #[cfg(not(feature = "host-mock"))]
+            if !self.thread_param.is_null() {
+                thread_call_free(self.thread_param);
+            }
+            <KernelAlloc as core::alloc::Allocator>::deallocate(
+                &KernelAlloc,
+                core::ptr::NonNull::new_unchecked(self.state.cast::<u8>()),
+                core::alloc::Layout::new::<RendezvousState>(),
+            );
+        }
+        self.state = core::ptr::null_mut();
+        self.thread_param = core::ptr::null_mut();
+    }
+}
+
+#[cfg(not(feature = "host-mock"))]
+impl Drop for RendezvousGuardImpl {
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
+#[cfg(not(feature = "host-mock"))]
+unsafe extern "C" fn ack_and_wait(arg: *mut c_void) {
+    // SAFETY: arg is the RendezvousState owned by the guard; atomics make
+    // concurrent access from all CPUs sound.
+    unsafe {
+        let state = &*arg.cast::<RendezvousState>();
+        state
+            .acks
+            .fetch_add(1, core::sync::atomic::Ordering::AcqRel);
+        let mut spins = 0u32;
+        while !state.release.load(core::sync::atomic::Ordering::Acquire) && spins < 50_000_000 {
+            core::hint::spin_loop();
+            spins = spins.wrapping_add(1);
+        }
+    }
+}
+
+#[cfg(not(feature = "host-mock"))]
+unsafe extern "C" fn rendezvous_thread(param: *mut c_void, arg: *mut c_void) {
+    let _ = param;
+    // SAFETY: arg is the RendezvousState; mp_cpus_call runs ack_and_wait on
+    // every CPU and returns only after all complete (spin-bounded above).
+    unsafe {
+        let _ = mp_cpus_call(ack_and_wait, arg);
+        (*arg.cast::<RendezvousState>())
+            .done
+            .store(true, core::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Real `mp_cpus_call` rendezvous (text patches).
+///
+/// Protocol: a helper kernel thread runs `mp_cpus_call(ack_and_wait)`;
+/// each CPU increments `acks` and spins until `release`. The patcher
+/// waits for `acks == ncpus` (bounded), patches, then releases. Any
+/// failure (no helper thread, missing CPUs, timeout) is `UNSUPPORTED`
+/// and no text is written — fail closed (experiment E3 gates the symbol).
+#[derive(Debug, Clone, Copy)]
+pub struct CpuRendezvous;
+
+impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
+    fn quiesce(
+        &self,
+    ) -> Result<alloc::boxed::Box<dyn rilu_pristine::journal::RendezvousGuard + '_>, rilu_abi::Status>
+    {
+        #[cfg(feature = "host-mock")]
+        {
+            // Single-threaded host model: nothing else can execute.
+            Ok(alloc::boxed::Box::new(HostGuard))
+        }
+        #[cfg(not(feature = "host-mock"))]
+        {
+            let ncpus = cpu_count();
+            if ncpus == 0 {
+                return Err(rilu_abi::Status::UNSUPPORTED);
+            }
+            let layout = core::alloc::Layout::new::<RendezvousState>();
+            let allocation =
+                <KernelAlloc as core::alloc::Allocator>::allocate(&KernelAlloc, layout)
+                    .map_err(|_| rilu_abi::Status::NO_MEMORY)?;
+            let state_ptr: *mut RendezvousState = allocation.cast::<u8>().as_ptr().cast();
+            // SAFETY: fresh allocation sized for RendezvousState; writing
+            // the initial value once, before any sharing.
+            unsafe {
+                state_ptr.write(RendezvousState {
+                    acks: core::sync::atomic::AtomicU32::new(0),
+                    release: core::sync::atomic::AtomicBool::new(false),
+                    done: core::sync::atomic::AtomicBool::new(false),
+                    ncpus,
+                });
+            }
+            // SAFETY: state_ptr stays valid until the guard frees it after
+            // the helper thread signals `done`.
+            unsafe {
+                let param = thread_call_allocate();
+                if param.is_null() {
+                    <KernelAlloc as core::alloc::Allocator>::deallocate(
+                        &KernelAlloc,
+                        allocation.cast::<u8>(),
+                        layout,
+                    );
+                    return Err(rilu_abi::Status::UNSUPPORTED);
+                }
+                thread_call_setup(param, rendezvous_thread, state_ptr.cast());
+                thread_call_enter(param);
+                let mut spins = 0u32;
+                while (*state_ptr)
+                    .acks
+                    .load(core::sync::atomic::Ordering::Acquire)
+                    < ncpus
+                    && spins < 50_000_000
+                {
+                    core::hint::spin_loop();
+                    spins = spins.wrapping_add(1);
+                }
+                let acked = (*state_ptr)
+                    .acks
+                    .load(core::sync::atomic::Ordering::Acquire)
+                    >= ncpus;
+                if !acked {
+                    (*state_ptr)
+                        .release
+                        .store(true, core::sync::atomic::Ordering::Release);
+                    // Wait (bounded) for the helper to exit mp_cpus_call
+                    // before freeing the state it still reads.
+                    let mut done_spins = 0u32;
+                    while !(*state_ptr)
+                        .done
+                        .load(core::sync::atomic::Ordering::Acquire)
+                        && done_spins < 10_000_000
+                    {
+                        core::hint::spin_loop();
+                        done_spins = done_spins.wrapping_add(1);
+                    }
+                    thread_call_free(param);
+                    <KernelAlloc as core::alloc::Allocator>::deallocate(
+                        &KernelAlloc,
+                        allocation.cast::<u8>(),
+                        layout,
+                    );
+                    return Err(rilu_abi::Status::UNSUPPORTED);
+                }
+                Ok(alloc::boxed::Box::new(RendezvousGuardImpl {
+                    state: state_ptr,
+                    thread_param: param,
+                })
+                    as alloc::boxed::Box<
+                        dyn rilu_pristine::journal::RendezvousGuard + '_,
+                    >)
+            }
+        }
+    }
+}
+
+#[cfg(feature = "host-mock")]
+struct HostGuard;
+
+#[cfg(feature = "host-mock")]
+impl rilu_pristine::journal::RendezvousGuard for HostGuard {
+    fn release(&mut self) {}
 }

@@ -22,6 +22,7 @@ name = "rilu"
 version = "1.0.0"
 dependencies = [
  "rilu-abi",
+ "rilu-hack",
  "rilu-murky",
 ]
 
@@ -40,6 +41,11 @@ version = "1.0.0"
 [[package]]
 name = "rilu-hack"
 version = "1.0.0"
+dependencies = [
+ "rilu-abi",
+ "rilu-murky",
+ "rilu-pristine",
+]
 
 [[package]]
 name = "rilu-host"
@@ -53,6 +59,10 @@ dependencies = [
 [[package]]
 name = "rilu-murky"
 version = "1.0.0"
+dependencies = [
+ "rilu-abi",
+ "rilu-pristine",
+]
 
 [[package]]
 name = "rilu-plugin"
@@ -70,6 +80,7 @@ version = "1.0.0"
 name = "rilu-pristine"
 version = "1.0.0"
 dependencies = [
+ "iced-x86",
  "rilu-abi",
 ]
 

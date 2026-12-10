@@ -13,6 +13,9 @@ path = "src/lib.rs"
 [dependencies]
 rilu-abi = { path = "../rilu-abi" }
 
+[dev-dependencies]
+iced-x86 = { version = "=1.22.0", default-features = false, features = ["std", "decoder", "instr_info"] }
+
 [features]
 default = []
 loom = []

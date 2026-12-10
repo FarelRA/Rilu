@@ -109,7 +109,8 @@ fn run() -> Result<ExitCode, String> {
         "macho" => macho_cmd(&argv[1..]),
         "abi" => abi_cmd(&argv[1..]),
         "plist" => plist_cmd(&argv[1..]),
-        other => Err(format!("unknown command {other} (try macho|abi|plist)")),
+        "vm" => vm_cmd(&argv[1..]),
+        other => Err(format!("unknown command {other} (try macho|abi|plist|vm)")),
     }
 }
 
@@ -233,6 +234,94 @@ fn abi_cmd(args: &[String]) -> Result<ExitCode, String> {
         _ => Err(format!(
             "usage: rilu-host abi snapshot [--out F] | abi check --snapshot F | abi print (got {sub:?})"
         )),
+    }
+}
+
+/// VM rig controller (testing-and-ci §8.2): this code runs *outside* the
+/// VM (controller); the DUT (VM) runs only `Rilu.kext` + scenario.
+/// Configuration via env: `RILU_VM_HOST` (ssh target), `RILU_VM_USER`.
+/// Without a configured self-hosted Intel Mac / QEMU rig this reports
+/// the missing pieces and fails — kernel behavior is never faked here.
+fn vm_target() -> Result<String, String> {
+    match std::env::var("RILU_VM_HOST") {
+        Ok(host) if !host.is_empty() => {
+            let user = std::env::var("RILU_VM_USER").unwrap_or_default();
+            Ok(if user.is_empty() {
+                host
+            } else {
+                format!("{user}@{host}")
+            })
+        }
+        _ => Err(
+            "VM rig not configured: set RILU_VM_HOST (and RILU_VM_USER) to a \
+             self-hosted Intel Mac or QEMU/OpenCore DUT with restricted SSH. \
+             See docs/src/guide/testing-and-ci.md §8."
+                .to_string(),
+        ),
+    }
+}
+
+fn vm_ssh(target: &str, remote: &str) -> Result<String, String> {
+    let out = std::process::Command::new("ssh")
+        .args([
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=5",
+            "-o",
+            "StrictHostKeyChecking=accept-new",
+            target,
+            remote,
+        ])
+        .output()
+        .map_err(|e| format!("spawn ssh: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    if out.status.success() {
+        Ok(text)
+    } else {
+        Err(format!(
+            "ssh {target} `{remote}` failed ({}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
+fn vm_cmd(args: &[String]) -> Result<ExitCode, String> {
+    let sub = args.first().map(String::as_str).unwrap_or("");
+    match sub {
+        "status" => {
+            let target = vm_target()?;
+            let uname = vm_ssh(&target, "uname -a")?;
+            println!("DUT {target}: {}", uname.trim());
+            let loaded = vm_ssh(
+                &target,
+                "kmutil showloaded 2>/dev/null | grep -i rilu || true",
+            )?;
+            println!("rilu kexts:\n{}", loaded.trim());
+            Ok(ExitCode::SUCCESS)
+        }
+        "collect" => {
+            let target = vm_target()?;
+            let (_pos, valued, _flags) = parse(&args[1..])?;
+            let out_dir = valued
+                .get("out")
+                .cloned()
+                .unwrap_or_else(|| "vm-logs".to_string());
+            std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
+            let log = vm_ssh(
+                &target,
+                "log show --last 30m --predicate 'eventMessage CONTAINS \"rilu\"' 2>/dev/null || true",
+            )?;
+            let path = Path::new(&out_dir).join("rilu.log");
+            std::fs::write(&path, &log).map_err(|e| e.to_string())?;
+            println!("wrote {}", path.display());
+            Ok(ExitCode::SUCCESS)
+        }
+        _ => Err(
+            "usage: rilu-host vm status | vm collect [--out DIR] (env RILU_VM_HOST/RILU_VM_USER)"
+                .to_string(),
+        ),
     }
 }
 

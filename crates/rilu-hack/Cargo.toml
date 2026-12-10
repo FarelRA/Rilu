@@ -11,9 +11,16 @@ description = "Safe XNU technique for Rilu: image/symbols, patch engine, kext li
 path = "src/lib.rs"
 
 [dependencies]
+rilu-abi = { path = "../rilu-abi" }
+rilu-pristine = { path = "../rilu-pristine" }
+rilu-murky = { path = "../rilu-murky" }
+
+[dev-dependencies]
+rilu-murky = { path = "../rilu-murky", features = ["host-mock"] }
 
 [features]
 default = []
+host-mock = ["rilu-murky/host-mock"]
 
 [lints]
 workspace = true

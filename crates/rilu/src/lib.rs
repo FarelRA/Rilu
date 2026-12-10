@@ -248,7 +248,7 @@ fn self_test_alloc() -> Option<usize> {
 unsafe extern "C" fn kmod_start(_ki: *mut KmodInfo, _data: *mut c_void) -> i32 {
     // SAFETY: IOLog with a string literal is always valid.
     unsafe {
-        IOLog(c"rilu: loaded (M0 skeleton, no registry yet)\n".as_ptr());
+        IOLog(c"rilu: loaded\n".as_ptr());
     }
     if self_test_alloc().is_none() {
         // SAFETY: IOLog with a string literal is always valid.
@@ -256,13 +256,51 @@ unsafe extern "C" fn kmod_start(_ki: *mut KmodInfo, _data: *mut c_void) -> i32 {
             IOLog(c"rilu: WARN allocator self-test OOM, continuing degraded\n".as_ptr());
         }
     }
-    KERN_SUCCESS
+    // Phase A (ADR-0012): boot args, kernel image, symbols, kext list.
+    // Essential failures fail the load (KERN_FAILURE); `rilu.off`
+    // disables patching but loads inert for observability.
+    match rilu_hack::boot::phase_a(rilu_murky::KernelMemory) {
+        Ok(()) => {
+            match rilu_hack::boot::schedule_phase_b() {
+                Ok(()) => {}
+                Err(e) => {
+                    // SAFETY: IOLog with a string literal is always valid.
+                    unsafe {
+                        IOLog(
+                            c"rilu: WARN phase B scheduling failed (status %u)\n".as_ptr(),
+                            e.raw(),
+                        );
+                    }
+                }
+            }
+            KERN_SUCCESS
+        }
+        Err(rilu_abi::Status::DISABLED) => KERN_SUCCESS,
+        Err(e) => {
+            // SAFETY: IOLog with a string literal is always valid.
+            unsafe {
+                IOLog(
+                    c"rilu: phase A failed (status %u), refusing load\n".as_ptr(),
+                    e.raw(),
+                );
+            }
+            KERN_FAILURE
+        }
+    }
 }
 
 unsafe extern "C" fn kmod_stop(_ki: *mut KmodInfo, _data: *mut c_void) -> i32 {
-    // M0 has no live patches, so unload is allowed. From M1 this returns
-    // KERN_FAILURE while any patch is live (ADR-0012).
-    let _ = KERN_FAILURE;
+    // Refuse unload with live patches (ADR-0012): plugins revert via
+    // unregister -> on_stop -> revert_all; a retry does not re-call
+    // on_stop (registry lands at M2). Until then, any live journal
+    // record blocks unload.
+    if rilu_hack::patch::live_patch_count() > 0 {
+        // SAFETY: IOLog with a string literal is always valid.
+        unsafe {
+            IOLog(c"rilu: unload refused (live patches)\n".as_ptr());
+        }
+        return KERN_FAILURE;
+    }
     KERN_SUCCESS
 }
 
