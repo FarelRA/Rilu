@@ -84,17 +84,44 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
         return Err(Status::NOT_FOUND);
     }
     rilu_murky::serial_write(b"RILU-AFTER-KHDR\n");
-    // Candidate runtime kernel base from the _kmod list head entry
-    // (kernel-owned entry; its address field is the mapped header).
+    // Runtime kernel base from the _kmod list: the head entry is the most
+    // recently loaded kext (often Rilu itself — its symtab has 3 symbols),
+    // so walk the list for the kernel's own entry: the one whose image has
+    // a __TEXT segment at a kernel-space linked vmaddr.
     let kmod_candidate = {
         let head_addr = rilu_murky::kmod_list_head_addr();
         let mut out = 0u64;
         if head_addr != 0 {
             let mut hdr = [0u8; 8];
             if mem.read_bytes(head_addr, &mut hdr).is_ok() {
-                let first = u64::from_le_bytes(hdr);
-                if first != 0 && mem.read_bytes(first.wrapping_add(156), &mut hdr).is_ok() {
-                    out = u64::from_le_bytes(hdr);
+                let mut current = u64::from_le_bytes(hdr);
+                let mut walked = 0u32;
+                while current != 0 && walked < 1024 {
+                    walked = walked.saturating_add(1);
+                    let next = if mem.read_bytes(current, &mut hdr).is_ok() {
+                        u64::from_le_bytes(hdr)
+                    } else {
+                        0
+                    };
+                    let entry_addr = if mem
+                        .read_bytes(current.wrapping_add(156), &mut hdr)
+                        .is_ok()
+                    {
+                        u64::from_le_bytes(hdr)
+                    } else {
+                        0
+                    };
+                    if entry_addr != 0
+                        && let Ok(img) = image::parse_image(&mem, entry_addr)
+                        && img
+                            .segments
+                            .iter()
+                            .any(|s| s.name_bytes() == b"__TEXT" && s.vmaddr >= 0xffff_ff80_0000_0000)
+                    {
+                        out = entry_addr;
+                        break;
+                    }
+                    current = next;
                 }
             }
         }
