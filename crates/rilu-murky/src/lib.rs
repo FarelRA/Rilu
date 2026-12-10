@@ -1139,6 +1139,20 @@ pub fn serial_write(bytes: &[u8]) {
     }
 }
 
+/// Address of the kernel's `_kmod` list-head variable (in kernel data,
+/// mapped and readable; used as the scan anchor for the kernel header).
+#[must_use]
+pub fn kmod_var_addr() -> u64 {
+    #[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+    {
+        core::ptr::addr_of!(kmod).expose_provenance() as u64
+    }
+    #[cfg(not(all(not(feature = "host-mock"), target_arch = "x86_64")))]
+    {
+        0
+    }
+}
+
 /// Runtime address of the kernel's `IOLog` (GOT-loaded, slide-applied).
 /// Used to locate the kernel header by downward scan (see `hack::boot`).
 #[must_use]
