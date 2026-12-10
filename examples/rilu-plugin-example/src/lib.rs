@@ -16,28 +16,31 @@
 
 use rilu_plugin::prelude::*;
 
-/// Positive file-read probe paths on the recovery rootfs, with the
-/// success / larger-than-buffer serial markers for each.
+/// Positive file-read probe paths, with the success /
+/// larger-than-buffer serial markers for each. C1/C2 are files at the
+/// ISO HFS root (the kernel root at kmod-load time in the VM boot);
+/// C3–C7 are inside BaseSystem.dmg (verified present in the Tahoe
+/// recovery image), hit only if that volume is the mounted root.
 const FILE_CANDIDATES: [(&str, &str, &str); 8] = [
     ("dev/null", "PLUGIN-FILEREAD-C0OK", "PLUGIN-FILEREAD-C0BIG"),
     (
-        "private/etc/hosts",
+        "BaseSystem.dmg",
         "PLUGIN-FILEREAD-C1OK",
         "PLUGIN-FILEREAD-C1BIG",
     ),
-    ("bin/sh", "PLUGIN-FILEREAD-C2OK", "PLUGIN-FILEREAD-C2BIG"),
     (
-        "usr/bin/env",
-        "PLUGIN-FILEREAD-C3OK",
-        "PLUGIN-FILEREAD-C3BIG",
+        "com.apple.recovery.boot/BaseSystem.dmg",
+        "PLUGIN-FILEREAD-C2OK",
+        "PLUGIN-FILEREAD-C2BIG",
     ),
+    ("bin/ls", "PLUGIN-FILEREAD-C3OK", "PLUGIN-FILEREAD-C3BIG"),
     (
-        "private/etc/master.passwd",
+        "System/Library/CoreServices/SystemVersion.plist",
         "PLUGIN-FILEREAD-C4OK",
         "PLUGIN-FILEREAD-C4BIG",
     ),
     (
-        "System/Library/CoreServices/SystemVersion.plist",
+        "private/etc/hosts",
         "PLUGIN-FILEREAD-C5OK",
         "PLUGIN-FILEREAD-C5BIG",
     ),
@@ -46,7 +49,7 @@ const FILE_CANDIDATES: [(&str, &str, &str); 8] = [
         "PLUGIN-FILEREAD-C6OK",
         "PLUGIN-FILEREAD-C6BIG",
     ),
-    ("bin/ls", "PLUGIN-FILEREAD-C7OK", "PLUGIN-FILEREAD-C7BIG"),
+    ("bin/sh", "PLUGIN-FILEREAD-C7OK", "PLUGIN-FILEREAD-C7BIG"),
 ];
 
 /// Example plugin state.

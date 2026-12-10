@@ -93,19 +93,31 @@ kill "$QEMU_PID" 2>/dev/null || true
 wait "$QEMU_PID" 2>/dev/null || true
 
 # QEMU file-chardev buffers serial output until exit: re-check markers now.
-if [[ -z "$result" ]] && grep -q "RILU-PHASEA-OK" "$WORKDIR/serial.log" 2>/dev/null &&
-    grep -q "PLUGIN-REVERTED" "$WORKDIR/serial.log" 2>/dev/null &&
-    grep -q "PLUGIN-FILEREAD-OK" "$WORKDIR/serial.log" 2>/dev/null &&
-    grep -qx "PLUGIN-FILEREAD-MISSING" "$WORKDIR/serial.log" 2>/dev/null; then
+# PASS requires the full proof chain regardless of how the poll loop
+# exited (a framebuffer OCR hit alone is NOT a pass: the harness must
+# not green-light an incomplete proof).
+proof=1
+for marker in RILU-PHASEA-OK PLUGIN-REVERTED PLUGIN-FILEREAD-OK; do
+    grep -q "$marker" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+done
+grep -qx "PLUGIN-FILEREAD-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+if [[ -z "$result" && "$proof" == "1" ]]; then
     result="serial"
 elif [[ -z "$result" ]] && grep -q "RILU-START" "$WORKDIR/serial.log" 2>/dev/null; then
     result="started-only"
 fi
 
 case "$result" in
-    serial) echo "PASS: serial shows RILU markers" ;;
+    serial|framebuffer)
+        if [[ "$proof" == "1" ]]; then
+            echo "PASS: serial proof chain complete (Phase A, patch/revert, file read)"
+        else
+            echo "FAIL: boot evidence seen but proof chain incomplete (see serial markers)" >&2
+            grep -a "RILU-\|PLUGIN-" "$WORKDIR/serial.log" >&2 || true
+            exit 1
+        fi
+        ;;
     started-only) echo "FAIL: kmod_start ran but Phase A/plugin proof incomplete (see serial markers)" >&2; grep -a "RILU-\|PLUGIN-" "$WORKDIR/serial.log" >&2 || true; exit 1 ;;
-    framebuffer) echo "PASS: Rilu activity on framebuffer (OCR)" ;;
     panic) echo "FAIL: kernel panic detected" >&2; tail -n 50 "$WORKDIR/serial.log" >&2 || true; exit 1 ;;
     *) echo "FAIL: no Rilu evidence within ${TIMEOUT}s" >&2
        echo "--- serial tail ---" >&2; tail -n 50 "$WORKDIR/serial.log" >&2 || true
