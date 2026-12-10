@@ -147,14 +147,14 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
                 rilu_murky::serial_write(b"RILU-SYMNAME=");
                 rilu_murky::serial_write(&entry.name);
                 rilu_murky::serial_write(b"\n");
-                shown = shown.checked_add(1).unwrap_or(u32::MAX);
+                shown = shown.saturating_add(1);
             }
         }
         let mut count = [0u8; 16];
         let mut v = u64::try_from(table.entries.len()).unwrap_or(0);
         let mut pos = 16usize;
         while pos > 0 {
-            pos = pos.checked_sub(1).unwrap_or(0);
+            pos = pos.saturating_sub(1);
             let digit = u8::try_from(v % 10).unwrap_or(0);
             if let Some(slot) = count.get_mut(pos) {
                 *slot = b'0'.checked_add(digit).unwrap_or(b'0');
