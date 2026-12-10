@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Inject Rilu.kext into a LongQT OpenCore BOOT.img (FAT ESP image).
+#
+# Usage: inject.sh <LongQT-OpenCore.iso> <Rilu.kext> <out BOOT.img>
+#   - extracts BOOT.img from the ISO (7z)
+#   - copies Rilu.kext to EFI/OC/Kexts (mtools, no mount needed)
+#   - edits config.plist: disables Lilu.kext (clean single-framework
+#     proof), appends Rilu.kext (x86_64, MinKernel 25.0.0), sets
+#     boot-args "-v keepsyms=1 debug=0x144" for serial/verbose evidence
+# Requirements: 7z, mcopy/mdir (mtools), python3 (plistlib).
+set -euo pipefail
+
+die() { echo "inject: $*" >&2; exit 1; }
+ISO="${1:-}"; KEXT="${2:-}"; OUT="${3:-}"
+[[ -n "$ISO" && -f "$ISO" ]] || die "usage: inject.sh <LongQT.iso> <Rilu.kext> <out BOOT.img>"
+[[ -n "$KEXT" && -d "$KEXT/Contents/MacOS" ]] || die "Rilu.kext bundle incomplete: ${KEXT:-}"
+[[ -n "$OUT" ]] || die "usage: inject.sh <LongQT.iso> <Rilu.kext> <out BOOT.img>"
+command -v 7z >/dev/null || die "7z not found (apt install p7zip-full)"
+command -v mcopy >/dev/null || die "mcopy not found (apt install mtools)"
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+7z x -y -o"$TMP" "$ISO" BOOT.img >/dev/null
+[[ -f "$TMP/BOOT.img" ]] || die "BOOT.img not found in $ISO"
+cp "$TMP/BOOT.img" "$OUT"
+
+mcopy -s -i "$OUT" "$KEXT" ::/EFI/OC/Kexts/Rilu.kext
+
+mcopy -i "$OUT" ::/EFI/OC/config.plist "$TMP/config.plist"
+python3 - "$TMP/config.plist" <<'PY'
+import plistlib, sys
+path = sys.argv[1]
+with open(path, "rb") as f:
+    cfg = plistlib.load(f)
+add = cfg.setdefault("Kernel", {}).setdefault("Add", [])
+for e in add:
+    if e.get("BundlePath") == "Lilu.kext":
+        e["Enabled"] = False
+if not any(e.get("BundlePath") == "Rilu.kext" for e in add):
+    add.append({
+        "Arch": "x86_64",
+        "BundlePath": "Rilu.kext",
+        "Comment": "Rilu manual VM test",
+        "Enabled": True,
+        "ExecutablePath": "Contents/MacOS/Rilu",
+        "MaxKernel": "",
+        "MinKernel": "25.0.0",
+        "PlistPath": "Contents/Info.plist",
+    })
+nv = cfg.setdefault("NVRAM", {}).setdefault("Add", {}).setdefault(
+    "7C436110-AB2A-4BBB-A880-0A28C84DAF11", {})
+nv["boot-args"] = "-v keepsyms=1 debug=0x144"
+with open(path, "wb") as f:
+    plistlib.dump(cfg, f)
+PY
+mcopy -o -i "$OUT" "$TMP/config.plist" ::/EFI/OC/config.plist
+
+echo "inject: wrote $OUT"
+mdir -i "$OUT" ::/EFI/OC/Kexts/Rilu.kext/Contents/MacOS

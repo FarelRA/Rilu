@@ -299,15 +299,15 @@ credentials beyond a restricted-SSH test user. The harness is a Rust host tool
 The harness is not part of the release artifact; it lives in `hosts/rilu-host/` (`vm` subcommand).
 
 **Manual KVM dispatch (fast path).** `.github/workflows/vm-manual.yml`
-(`workflow_dispatch` only, never a PR gate) builds the kext on
-`macos-26-intel`, then on an Ubuntu runner checks `/dev/kvm` (fails
-fast when absent), fetches a user-supplied OpenCore+macOS qcow2
-(repo variable `MACOS_IMAGE_URL`, cached by URL hash), boots it under
-QEMU/KVM via `tests/vm/manual-test.sh` with a copy-on-write overlay
-(reset in seconds), injects `Rilu.kext` into the ESP `Kernel->Add`,
-and asserts `rilu: loaded` / Phase A outcome / no-panic from the
-serial log. See `tests/vm/README.md`.
-
+(`workflow_dispatch` only, never a PR gate) replicates the proven
+LongQT pipeline end-to-end: builds `Rilu.kext` on `macos-26-intel`,
+builds a Tahoe recovery ISO from Apple's CDN (`macrecovery` +
+`hdiutil makehybrid`, cached weekly), injects the kext into the
+pinned LongQT OpenCore `BOOT.img` (mtools; stock `Lilu.kext` disabled
+for a clean proof), and boots recovery under QEMU/KVM on Ubuntu
+(Skylake-Client-v4 per LongQT guidance). Assertions: serial log +
+screendump OCR for Rilu activity, panic detection, timeout dump.
+See `tests/vm/README.md`.
 ### 8.3 Matrix
 
 | macOS | Darwin | Status |
