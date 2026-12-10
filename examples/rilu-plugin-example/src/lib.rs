@@ -140,7 +140,9 @@ impl Plugin for Example {
                     nv_found = true;
                     break;
                 }
-                Err(_) => {}
+                Err(Status::NOT_FOUND) => ctx.log_info("PLUGIN-NVRAM-E-NF"),
+                Err(Status::UNSUPPORTED) => ctx.log_info("PLUGIN-NVRAM-E-UNS"),
+                Err(_) => ctx.log_info("PLUGIN-NVRAM-E-OTHER"),
             }
         }
         if !nv_found {
