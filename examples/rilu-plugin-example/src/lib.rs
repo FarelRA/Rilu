@@ -41,7 +41,7 @@ pub struct Example {
 #[rilu_plugin(
     id = "dev.rilu.plugin.example",
     name = "Example",
-    capabilities = "kernel_patch, symbol_read, boot_args, file_read, device_info, nvram_read",
+    capabilities = "kernel_patch, symbol_read, boot_args, file_read, device_info, nvram_read, efi_runtime",
     deps = [
         ("com.apple.driver.AppleACPIPlatform", "", ""),
         ("com.apple.iokit.IOPCIFamily", "", ""),
@@ -150,6 +150,19 @@ impl Plugin for Example {
             Err(Status::NOT_FOUND) => ctx.log_info("PLUGIN-NVRAM-MISSING"),
             Err(_) => ctx.log_info("PLUGIN-NVRAM-MISSING-WRONGSTATUS"),
             Ok(_) => ctx.log_info("PLUGIN-NVRAM-MISSING-UNEXPECTED-OK"),
+        }
+        // EFI guest proof (M3/E6): BootOrder exists on OVMF (global GUID
+        // namespace); a missing name must map EFI_NOT_FOUND -> NOT_FOUND.
+        let mut efibuf = [0u8; 64];
+        match ctx.efi_variable("BootOrder", &mut efibuf) {
+            Ok(_) => ctx.log_info("PLUGIN-EFI-OK"),
+            Err(Status::INVALID_ARGUMENT) => ctx.log_info("PLUGIN-EFI-BIG"),
+            Err(_) => ctx.log_info("PLUGIN-EFI-MISS"),
+        }
+        match ctx.efi_variable("RiluMissingVar9f3a", &mut efibuf) {
+            Err(Status::NOT_FOUND) => ctx.log_info("PLUGIN-EFI-MISSING"),
+            Err(_) => ctx.log_info("PLUGIN-EFI-MISSING-WRONGSTATUS"),
+            Ok(_) => ctx.log_info("PLUGIN-EFI-MISSING-UNEXPECTED-OK"),
         }
         Ok(())
     }

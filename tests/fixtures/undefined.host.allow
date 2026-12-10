@@ -34,6 +34,9 @@ _IOSimpleLockAlloc
 _IOSimpleLockLock
 _IOSimpleLockUnlock
 _IOSimpleLockFree
+# EFI backend (M3/E6): XNU EFI globals (pexpert/i386/efi.h users)
+_gPEEFISystemTable
+_gPEEFIRuntimeServices
 # Device backend (M3/E6): IOKit IORegistryEntry::fromPath + plane globals
 # (iokit/IOKit/IORegistryEntry.h; slots measured in golden Lilu disasm)
 __ZN15IORegistryEntry8fromPathEPKcPK15IORegistryPlanePcPiPS_
