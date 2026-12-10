@@ -297,7 +297,27 @@ fn build_kext(opts: &Opts) -> Result<ExitCode, String> {
             "-o",
         ]);
         ld.arg(&bin);
-        ld.arg(&staticlib);
+        // E1 finding: Apple ld64 rejects Rust's GNU-style archive index
+        // (`ld: archive member '/' not a mach-o file`). Extract the object
+        // files and link those directly instead of the archive.
+        let objdir = root().join("dist/objects");
+        std::fs::create_dir_all(&objdir).map_err(|e| e.to_string())?;
+        let mut ar = Command::new("ar");
+        ar.arg("x").arg(&staticlib).current_dir(&objdir);
+        run(&mut ar, "extract staticlib objects (E1)")?;
+        let mut objects: Vec<PathBuf> = std::fs::read_dir(&objdir)
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "o"))
+            .collect();
+        objects.sort();
+        if objects.is_empty() {
+            return Err("no object files extracted from staticlib".into());
+        }
+        for obj in &objects {
+            ld.arg(obj);
+        }
         run(&mut ld, "Apple ld64 -kext link (E1)")?;
 
         // Info.plist BEFORE signing (signing seals it).
