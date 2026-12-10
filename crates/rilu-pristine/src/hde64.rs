@@ -652,6 +652,9 @@ mod tests {
     /// Differential oracle: instruction lengths must agree with iced-x86
     /// on the opcode sweep (VEX/EVEX excluded: HDE64 predates them and
     /// decodes LES/LDS instead). Mismatches are printed via assert msg.
+    // iced-x86 trips Miri's stacked-borrows check inside its own decoder;
+    // the differential oracle is host-only by design (never under Miri).
+    #[cfg(not(miri))]
     #[test]
     fn differential_vs_iced_x86_opcode_sweep() {
         let mut mismatches: Vec<String> = Vec::new();
@@ -687,6 +690,7 @@ mod tests {
         assert!(compared > 1000, "differential corpus too small: {compared}");
     }
 
+    #[cfg(not(miri))]
     fn compare_one(code: &[u8], mismatches: &mut Vec<String>, compared: &mut usize) {
         use iced_x86::{Decoder, DecoderOptions};
         let mut dec = Decoder::with_ip(64, code, 0, DecoderOptions::NONE);
