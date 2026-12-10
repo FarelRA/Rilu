@@ -11,6 +11,9 @@ description = "Plugin entry glue: export_kext!, statics, shims, PluginCell (mech
 path = "src/lib.rs"
 
 [dependencies]
+rilu-abi = { path = "../rilu-abi" }
+rilu-murky = { path = "../rilu-murky" }
+rilu-plugin = { path = "../rilu-plugin" }
 
 [features]
 default = []

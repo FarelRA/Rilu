@@ -266,6 +266,7 @@ fn dependency_uuid_checked_before_delivery() {
         version: decode(b"2.3.4"),
         uuid: TEST_UUID,
         size_bytes: 0x8000,
+        addr: BASE,
     };
     let good = kext::DeclaredDependency {
         identifier: decode(b"com.example.Test"),

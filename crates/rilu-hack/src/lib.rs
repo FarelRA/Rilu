@@ -23,6 +23,10 @@ pub mod image;
 pub mod kext;
 /// Patch engine over the pristine journal (bytes/pointer/jump/nop).
 pub mod patch;
+/// Plugin registry and host-API service logic.
+pub mod registry;
+/// Platform service stubs (device/EFI/NVRAM/file land at M3).
+pub mod services;
 /// Symbol table loading and validated resolution.
 pub mod symbols;
 
@@ -44,6 +48,14 @@ pub struct HostState {
     pub symbols: Option<symbols::SymbolTable>,
     /// Loaded kexts enumerated at Phase A.
     pub loaded_kexts: Vec<kext::LoadedKextInfo, KernelAlloc>,
+    /// Registered plugins.
+    pub plugins: Vec<registry::PluginRecord, KernelAlloc>,
+    /// Next registration token (never 0, never reused in a boot).
+    pub next_token: u32,
+    /// Resolved-symbol handle book.
+    pub symbol_handles: Vec<registry::HandleEntry, KernelAlloc>,
+    /// Next symbol handle counter.
+    pub next_handle: u64,
     /// Kernel slide (`header_addr` - linked `__TEXT` vmaddr).
     pub slide: u64,
 }
@@ -57,6 +69,10 @@ impl HostState {
             image: None,
             symbols: None,
             loaded_kexts: Vec::new_in(KernelAlloc),
+            plugins: Vec::new_in(KernelAlloc),
+            next_token: 0,
+            symbol_handles: Vec::new_in(KernelAlloc),
+            next_handle: 0,
             slide: 0,
         }
     }

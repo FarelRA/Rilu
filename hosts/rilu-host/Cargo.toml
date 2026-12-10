@@ -17,6 +17,8 @@ path = "src/main.rs"
 
 [dependencies]
 rilu-abi = { path = "../../crates/rilu-abi" }
+rilu-plugin = { path = "../../crates/rilu-plugin" }
+rilu-pristine = { path = "../../crates/rilu-pristine" }
 rilu-build = { path = "../rilu-build" }
 iced-x86 = { version = "=1.22.0", default-features = false, features = ["std", "decoder", "instr_info"] }
 
