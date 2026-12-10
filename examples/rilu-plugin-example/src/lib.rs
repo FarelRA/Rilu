@@ -16,6 +16,39 @@
 
 use rilu_plugin::prelude::*;
 
+/// Positive file-read probe paths on the recovery rootfs, with the
+/// success / larger-than-buffer serial markers for each.
+const FILE_CANDIDATES: [(&str, &str, &str); 8] = [
+    ("dev/null", "PLUGIN-FILEREAD-C0OK", "PLUGIN-FILEREAD-C0BIG"),
+    (
+        "private/etc/hosts",
+        "PLUGIN-FILEREAD-C1OK",
+        "PLUGIN-FILEREAD-C1BIG",
+    ),
+    ("bin/sh", "PLUGIN-FILEREAD-C2OK", "PLUGIN-FILEREAD-C2BIG"),
+    (
+        "usr/bin/env",
+        "PLUGIN-FILEREAD-C3OK",
+        "PLUGIN-FILEREAD-C3BIG",
+    ),
+    (
+        "private/etc/master.passwd",
+        "PLUGIN-FILEREAD-C4OK",
+        "PLUGIN-FILEREAD-C4BIG",
+    ),
+    (
+        "System/Library/CoreServices/SystemVersion.plist",
+        "PLUGIN-FILEREAD-C5OK",
+        "PLUGIN-FILEREAD-C5BIG",
+    ),
+    (
+        "usr/lib/libSystem.B.dylib",
+        "PLUGIN-FILEREAD-C6OK",
+        "PLUGIN-FILEREAD-C6BIG",
+    ),
+    ("bin/ls", "PLUGIN-FILEREAD-C7OK", "PLUGIN-FILEREAD-C7BIG"),
+];
+
 /// Example plugin state.
 #[derive(Debug, Default)]
 pub struct Example {
@@ -69,42 +102,11 @@ impl Plugin for Example {
             Err(_) => ctx.log_info("PLUGIN-FILEREAD-MISSING-WRONGSTATUS"),
             Ok(_) => ctx.log_info("PLUGIN-FILEREAD-MISSING-UNEXPECTED-OK"),
         }
-        // Positive probe: several paths that may exist on the recovery
-        // rootfs. Any hit (Ok, or INVALID_ARGUMENT = file larger than the
-        // 64-byte buffer) proves lookup+open+read plumbing. Per-candidate
-        // markers identify which path hit in the guest.
-        const CANDIDATES: [(&str, &str, &str); 8] = [
-            ("dev/null", "PLUGIN-FILEREAD-C0OK", "PLUGIN-FILEREAD-C0BIG"),
-            (
-                "private/etc/hosts",
-                "PLUGIN-FILEREAD-C1OK",
-                "PLUGIN-FILEREAD-C1BIG",
-            ),
-            ("bin/sh", "PLUGIN-FILEREAD-C2OK", "PLUGIN-FILEREAD-C2BIG"),
-            (
-                "usr/bin/env",
-                "PLUGIN-FILEREAD-C3OK",
-                "PLUGIN-FILEREAD-C3BIG",
-            ),
-            (
-                "private/etc/master.passwd",
-                "PLUGIN-FILEREAD-C4OK",
-                "PLUGIN-FILEREAD-C4BIG",
-            ),
-            (
-                "System/Library/CoreServices/SystemVersion.plist",
-                "PLUGIN-FILEREAD-C5OK",
-                "PLUGIN-FILEREAD-C5BIG",
-            ),
-            (
-                "usr/lib/libSystem.B.dylib",
-                "PLUGIN-FILEREAD-C6OK",
-                "PLUGIN-FILEREAD-C6BIG",
-            ),
-            ("bin/ls", "PLUGIN-FILEREAD-C7OK", "PLUGIN-FILEREAD-C7BIG"),
-        ];
+        // Positive probe below (FILE_CANDIDATES): any hit (Ok, or
+        // INVALID_ARGUMENT = file larger than the 64-byte buffer) proves
+        // lookup+open+read plumbing.
         let mut found = false;
-        for (candidate, ok_marker, big_marker) in CANDIDATES {
+        for (candidate, ok_marker, big_marker) in FILE_CANDIDATES {
             match ctx.file_read(candidate, &mut buf) {
                 Ok(_) => {
                     ctx.log_info(ok_marker);
@@ -114,7 +116,6 @@ impl Plugin for Example {
                     ctx.log_info(big_marker);
                     found = true;
                 }
-                Err(Status::NOT_FOUND) => {}
                 Err(_) => {}
             }
         }
