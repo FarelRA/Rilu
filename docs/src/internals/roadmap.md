@@ -1,0 +1,311 @@
+# Rilu roadmap
+
+Status: planning baseline, revised 2026-12-10 after the five-agent audit. Estimates assume
+one focused engineer with access to an Intel Mac (or a QEMU/OpenCore VM) and the
+`macos-26-intel` CI runner. They are ranges, not commitments. User-space patching is
+**not** in v1 (ABI 1.1 reserved; Lilu disables it on Big Sur+), so it carries no v1
+schedule weight.
+
+---
+
+## 0. Guiding sequence
+
+The order is chosen to falsify the riskiest assumptions first:
+
+1. Can we produce a real `MH_KEXT_BUNDLE` with Apple `ld64`? (M0)
+2. Does the Rust kext keep its personality/start path on Tahoe? (M1; pure kmod is E2,
+   the generated `IOService` personality is the v1 default)
+3. Can a safe plugin register, patch, and roll back? (M2)
+4. Can we call IOKit/EFI/NVRAM from Rust without C++? (M3)
+5. Can we prove the artifact and the VM behaviour on every release? (M4)
+6. Can real plugins migrate? (M5)
+
+If a gate fails, stop and revise the plan. Do not build M3 on an unproven M1.
+
+---
+
+## M0 — Foundations (2–3 weeks)
+
+### Goal
+
+A repository that builds, links, audits, and reproduces a minimal kext on the real CI
+runner, with the ABI skeleton frozen.
+
+### Work
+
+- [ ] Workspace, toolchain pin, profiles, lints, `deny.toml`, `rustfmt`, `clippy`.
+- [ ] `targets/x86_64-apple-kext.json` finalized and checked in.
+- [ ] `rilu-abi` with `KmodInfo`, `HostApiV1`, `PluginDescriptorV1`, `Status`, `StrRef`,
+      `SliceRef`, const asserts, C oracle.
+- [ ] `rilu-host macho audit` parser and CLI (thin/fat, load commands, sections, symbols,
+      dysymtab, filetype, instruction scan hook).
+- [ ] `xtask build-kext`, `audit-kext`, `package`, `abi-check`.
+- [ ] `macos-26-intel` GitHub workflow that builds the spike, links with `ld64`, audits,
+      and uploads.
+- [ ] Linker spike: settle the exact `ld64 -kext` flags, `LC_UUID`, `strip`, `codesign`.
+- [ ] Golden fixtures: real Lilu 1.7.2 x86_64 slice (pass), LLD preview (fail).
+- [ ] Feasibility-spike checks converted into reproducible CI checks.
+
+### Exit criteria
+
+- `macos-26-intel` produces a file whose parser says: `MH_KEXT_BUNDLE`, x86_64, no
+  `__PAGEZERO`, `_kmod_info` defined, `nextrel > 0`, imports allowlisted.
+- The C oracle and Rust const asserts agree.
+- The audit rejects the LLD preview with the expected errors.
+- The unsigned pre-sign build is reproducible twice (bit-compared before `codesign`;
+  signing itself is verified, not bit-compared — see `docs/src/guide/testing-and-ci.md` §10).
+
+### Risks retired
+
+R1 (linker flags), R10 (size), R15 (runner), part of R13 (audit correctness).
+
+---
+
+## M1 — Kernel core (5–7 weeks)
+
+### Goal
+
+A minimal Rust kext that boots on Tahoe, finds the kernel, resolves symbols, patches and
+reverts a byte, listens for a kext load, and refuses unload with a live patch.
+
+### Work
+
+- [ ] `rilu-murky`: `KernelAlloc`, `KernelMemory`, `WriteProtect`, `CpuRendezvous`,
+      `Lock`, `log`, `cpu`, `time`, `sync`, FFI declarations.
+- [ ] `rilu-hack`: `image` (kernel base, KASLR, Mach-O, symtab), `symbols`, `patch`
+      (bytes/pointer/jump-nop), `kext` (`_kmod`, `OSKext` listener), `boot` (args, phase A).
+- [ ] `rilu` entry, `kmod_info`, panic handler, allocator self-test, export list.
+- [ ] Phase B trigger (`hack::boot`): one-shot `thread_call` guarded by `PHASE_A_DONE` /
+      `PHASE_B_STARTED` atomics (no console hook in v1); late-registered plugins still
+      receive `on_user_ready` exactly once. Owner: `rilu-hack::boot`.
+- [ ] HDE64 port in `pristine` + differential tests vs iced-x86.
+- [ ] VM rig: OpenCore injection, SSH harness, snapshot/rollback, log collection.
+- [ ] Integration test kext that applies and reverts a known-safe patch, loads/unloads a
+      test kext, and reports via `IOLog`/sysctl.
+
+### Exit criteria
+
+- Boots on macOS 26 Intel without panic.
+- Resolves a known symbol and verifies its bytes.
+- Applies and reverts a byte patch; the kernel survives.
+- Receives a kext load event with the correct UUID.
+- `kmod_stop` returns failure while a patch is live; success after revert.
+- No `unsafe` outside `murky` (CI proof).
+
+### Risks retired
+
+R3 (pure kmod lifetime), R6 (boot timing), R7 (text patch fallback), part of R2.
+
+---
+
+## M2 — Plugin ABI and SDK (4–5 weeks)
+
+### Goal
+
+A safe plugin can be written, built, registered, patched, tested on the host, audited, and
+unloaded.
+
+### Work
+
+- [ ] Final `HostApiV1`, sub-tables, `PluginDescriptorV1`, callbacks, `Status` matrix.
+- [ ] `rilu-plugin` safe SDK, `rilu-plugin-sys` entry/allocator/panic, `rilu-plugin-macros`.
+- [ ] `PluginCell`, callback shims, capability policy, dependency resolution.
+- [ ] `rilu-host::sim` host simulator with mock memory, fault injection, ABI matrix.
+- [ ] C layout-oracle fixture (host-only; C plugin source is dropped for v1).
+- [ ] Example plugin and the `new-plugin` template.
+- [ ] ABI snapshot (`abi.json`), semver-checks, docs.
+- [ ] Plugin audit: import allowlist, `#![forbid(unsafe_code)]`, dependency check.
+
+### Exit criteria
+
+- Example plugin registers, applies 3 patches, rolls back on error, unloads cleanly.
+- ABI 1.0 plugin runs on a 1.0 host; a descriptor claiming a future minor is rejected
+  cleanly (forward-compat is tested when ABI 1.1 lands in M5, not here).
+- The C layout fixture (host-side oracle only, never linked into a kext) agrees with the
+  Rust descriptor in the simulator.
+- VM test: plugin loads, patches, logs, unloads; a fault-injected run does not panic.
+- Plugin handbook is complete enough for an external contributor.
+
+### Risks retired
+
+R8 (ergonomics), R12 (plugin panic policy), R13 (decoder edge cases).
+
+---
+
+## M3 — Platform services (6–9 weeks)
+
+### Goal
+
+The Lilu platform surface Rilu needs in v1: device/IOKit, EFI/NVRAM/RTC, FileIO.
+User-space patching is M3b (post-v1, ABI 1.1) — Lilu disables it on Big Sur+, so there
+is nothing to be compatible with on macOS 26.
+
+### Work
+
+- [ ] `hosts/rilu-rilu-cpp-abi-gen`: libclang manifest for the curated IOKit classes (OSObject,
+      OSString, OSArray, OSDictionary, OSData, OSNumber, IORegistryEntry, IOService).
+- [ ] `murky::cpp`: mangled symbol and vtable calls, RAII reference counting.
+- [ ] `hack::device`: IORegistry path/property reads, cached device info.
+- [ ] `hack::efi`: runtime trampoline, verified state save, read-only variables (time
+      only if a VM test proves the call safe).
+- [ ] `hack::nvram`: IODTNVRAM/EFI, read/write allowlist, capability gating.
+- [ ] `hack::rtc`: CMOS reads, BCD, update-in-progress.
+- [ ] `hack::file`: vnode read, config root, 1 MiB cap, no writes.
+- [ ] (**M3b, post-v1**) `hack::user`: dyld shared cache, UUID-keyed image patches, exec
+      listener, rollback — only with ABI 1.1 and VM evidence (E9).
+- [ ] `hack::policy`: MAC/kauth listener for the kernel-patcher fast path (not user patching).
+- [ ] SHA-256 and LZVN in `pristine` with oracles.
+- [ ] Capability tests for each service in the simulator and the VM.
+
+### Exit criteria
+
+- Each capability has a positive and negative VM test.
+- A plugin can read a device property, an EFI variable, an NVRAM variable, and a config
+  file through the SDK.
+- (M3b) A user patch applies to a target image by UUID, survives sleep/wake, and rolls
+  back on exit; a wrong UUID is rejected with `MISMATCH` and no write. In v1, user-patch
+  calls return `UNSUPPORTED` and a simulator test asserts exactly that.
+- No C/C++ source is linked into the kext.
+
+### Risks retired
+
+R4 (C++ ABI), R14 (IOKit). R5 (user patcher) is retired by scope removal for v1 and
+reopens only for ABI 1.1.
+
+---
+
+## M4 — Hardening and release (4–6 weeks)
+
+### Goal
+
+A release candidate that is reproducible, audited, documented, and green on the VM matrix.
+
+### Work
+
+- [ ] Fuzz targets, corpus, 30-min nightly runs.
+- [ ] Miri, Kani, loom, mutants.
+- [ ] Fault injection coverage: alloc/symbol/patch/kext (+ user-patch `UNSUPPORTED` paths).
+- [ ] Performance budgets and benchmarks.
+- [ ] Reproducibility double-build, SBOM, attestations.
+- [ ] Signing/notarization job (gated).
+- [ ] Release workflow, changelog, migration guide, docs book.
+- [ ] Security review of every capability and the unload policy.
+- [ ] VM matrix 12/13/14/15/26.
+
+### Exit criteria
+
+- Release candidate passes the checklist in `docs/src/guide/testing-and-ci.md` §11.
+- Two builds from the same tag are byte-identical.
+- Every failure path returns a `Status`; no injected fault panics.
+- The docs book builds and the ABI reference is generated.
+- A second engineer can build and audit a plugin from the handbook.
+
+### Risks retired
+
+R9 (Tahoe), R11 (signing), R12 (support burden), R16 (plugin panics).
+
+---
+
+## M5 — Ecosystem (ongoing)
+
+### Goal
+
+Real plugins, typed hooks, and a stable ABI line.
+
+### Work
+
+- [ ] Migrate two real Lilu plugins (one graphics/audio, one simpler) to the SDK.
+- [ ] ABI 1.1 groundwork first (user-patch tables, `on_process_exec`, compatibility tests),
+      then the typed hook API for a curated set of kernel functions (design + ADR).
+      Order matters: hooks land on a proven minor-bump path, not the other way round.
+- [ ] Plugin registry/listing (static, not a service).
+- [ ] Migration tooling: a `rilu-host migrate-lilu` report that maps symbols/kexts.
+- [ ] ABI 1.2 additions: device properties, user patch rollback, observability.
+- [ ] Performance tuning on the VM.
+- [ ] Community docs, examples, office hours.
+
+### Exit criteria
+
+- At least two real plugins are maintained against Rilu and pass the VM tests.
+- ABI 1.1 is backward compatible with 1.0.
+- The plugin registry lists compatible plugins with versions and capabilities.
+
+---
+
+## Work breakdown and dependencies
+
+```
+M0 ──► M1 ──► M2 ──► M3 ──► M4 ──► M5
+        │       │       │
+        │       └── ABI freeze before M3
+        └── VM rig before M2
+```
+
+- M2 can start in parallel with late M1 once the ABI types are stable, but no plugin
+  ships before M1's kernel core passes.
+- M3a is device/EFI/NVRAM/file/policy. M3b (user patcher) is explicitly **post-v1**
+  (ABI 1.1, M5 groundwork or a dedicated M3b milestone after v1 ships); it does not block
+  M4 hardening or the v1 release.
+- M4 starts only when M1–M3 VM tests are green.
+
+---
+
+## Staffing and effort
+
+| Milestone | Engineer-weeks (range) |
+|---|---:|
+| M0 | 2–3 |
+| M1 | 5–7 |
+| M2 | 4–5 |
+| M3 (M3a) | 5–7 |
+| M4 | 4–6 |
+| **M0–M4 (v1)** | **20–28** |
+| M5 | ongoing |
+
+A second reviewer with kernel/IOKit experience is strongly recommended for M1 and M3, even
+part-time. The cost of a wrong vtable slot or a bad boot-timing assumption is high. M3b
+(user patcher, post-v1) is estimated separately at 4–6 weeks when ABI 1.1 is scheduled;
+it is excluded from the v1 total above.
+
+---
+
+## Open experiments (resolve early)
+
+| ID | Experiment | Milestone | Decision |
+|---|---|---|---|
+| E1 | `ld64 -kext` minimal link; inspect filetype/relocs/symbols | M0 | exact flags |
+| E2 | pure kmod without IOKit personality stays loaded on Tahoe? | M1 (non-blocking) | may simplify later minor; v1 ships personality regardless |
+| E3 | `mp_cpus_call` resolvable from a kext on 12–26? | M1 | rendezvous or fallback |
+| E4 | one-shot `thread_call` Phase B timing on Tahoe (no console hook in v1) | M1 | Phase B trigger (`PHASE_A_DONE`/`PHASE_B_STARTED`) |
+| E5 | `sysctl_register_oid` from a kext on Tahoe | M1 | sysctl or log dump |
+| E6 | IOKit vtable slots stable across 12–26? | M3 | class/method allowlist |
+| E7 | `kern_os_malloc` alignment guarantee | M1 | direct or over-aligned allocator |
+| E8 | `OSBundleLibraries` versions for Tahoe + older | M0 | plist baseline |
+| E9 | user patch ordering vs exec on Tahoe | M3b/ABI 1.1 (post-v1) | MAC/kauth hook choice — only if scheduled |
+| E10 | `ld -kext` + `strip -S -x` preserves `nextrel`/symbols | M0 | strip recipe |
+
+Each experiment closes with a decision recorded in the ADR log (and, where it changes an
+accepted decision, a superseding ADR).
+E1/E10 (linker/strip) and E8 (plist baseline) gate M0 exit; E2/E4/E5/E7 gate M1 exit;
+E3/E6 gate their milestones. No experiment marked post-v1 may block a v1 milestone.
+
+---
+
+## Risk register (summary)
+
+The top five risks:
+
+1. **R4 C++ ABI drift** — mitigations: generated manifest, narrow class set, VM matrix.
+2. **R5 user patcher** — mitigations: removed from v1 (ABI 1.1 reserved, Lilu disables
+   it ≥ Big Sur); revisit post-v1 with VM evidence.
+3. **R3 pure kmod lifetime** — mitigations: M1 test, personality fallback.
+4. **R1 linker flags** — mitigations: M0 experiment, audit against real Lilu.
+5. **R2 nightly breakage** — mitigations: exact pin, cache, upgrade cadence.
+
+---
+
+## Definition of done (v1)
+
+The v1 checklist is in `docs/src/guide/testing-and-ci.md` §11. The roadmap is complete when every box is checked and
+the release candidate has passed the VM matrix, the reproducibility gate, and an external
+plugin migration.

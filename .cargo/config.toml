@@ -1,0 +1,3 @@
+# Sole entry point for build/release tasks: `cargo xtask <verb>`.
+[alias]
+xtask = "run --package xtask --"

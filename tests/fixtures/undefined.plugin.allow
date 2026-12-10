@@ -1,0 +1,14 @@
+# Plugin imports: SDK-only. A plugin kext may import only the host table
+# reference (_RILU_HOST_API_V1 is *defined* by Rilu; plugins reference it),
+# the mem/stack-protector family, and its own allocator symbols via
+# rilu-plugin-sys glue. Any direct KPI import fails the plugin audit.
+# Calibrated against the example plugin at M2 — extend only with review.
+___stack_chk_guard
+___stack_chk_fail
+_memcpy
+_memset
+_memmove
+_memcmp
+_bzero
+_kern_os_malloc
+_kern_os_free

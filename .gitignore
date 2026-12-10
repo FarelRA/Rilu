@@ -1,0 +1,16 @@
+# Build outputs
+/target/
+/dist/
+*.dSYM/
+*.zip
+
+# Local prerequisite material — plan, spike, reference clone, study docs.
+# Never committed; recreate locally (see references/README.md).
+/references/
+/tmp/
+
+# Editors/OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

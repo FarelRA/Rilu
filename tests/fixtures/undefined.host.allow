@@ -1,0 +1,8 @@
+# Kernel symbols the Rilu spike is allowed to import.
+# Source: XNU libkern/stack_protector.c, osfmk/x86_64/bcopy.s, libkern,kalloc.c
+_IOLog
+_panic
+___stack_chk_fail
+___stack_chk_guard
+_kern_os_free
+_kern_os_malloc

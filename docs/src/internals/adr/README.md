@@ -1,0 +1,15 @@
+# Architecture decisions
+
+- [0001-three-layers-pristine-murky-hack](0001-three-layers-pristine-murky-hack.md)
+- [0002-a-versioned-c-abi-not-a-rust-abi](0002-a-versioned-c-abi-not-a-rust-abi.md)
+- [0003-pin-nightly-and-build-the-standard-library](0003-pin-nightly-and-build-the-standard-library.md)
+- [0004-final-link-uses-apple-ld64-on-macos-only](0004-final-link-uses-apple-ld64-on-macos-only.md)
+- [0005-plugins-describe-patches-rilu-performs-them](0005-plugins-describe-patches-rilu-performs-them.md)
+- [0006-one-unsafe-crate-plugins-forbid-unsafe](0006-one-unsafe-crate-plugins-forbid-unsafe.md)
+- [0007-no-infallible-allocation-in-kernel-paths](0007-no-infallible-allocation-in-kernel-paths.md)
+- [0008-sse2-baseline-ban-sse3-avx-audit-the-final-binary](0008-sse2-baseline-ban-sse3-avx-audit-the-final-binary.md)
+- [0009-separate-plugin-kexts-with-a-single-host-symbol](0009-separate-plugin-kexts-with-a-single-host-symbol.md)
+- [0010-append-only-abi-with-a-layout-snapshot](0010-append-only-abi-with-a-layout-snapshot.md)
+- [0011-c-interop-through-a-generated-abi-manifest-not-a-c-shim](0011-c-interop-through-a-generated-abi-manifest-not-a-c-shim.md)
+- [0012-two-phase-boot-fail-closed-refuse-unload-with-live-patches](0012-two-phase-boot-fail-closed-refuse-unload-with-live-patches.md)
+- [0013-macos-only-release-ci-self-hosted-vm-for-runtime-proof](0013-macos-only-release-ci-self-hosted-vm-for-runtime-proof.md)

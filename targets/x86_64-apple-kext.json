@@ -1,0 +1,34 @@
+{
+  "arch": "x86_64",
+  "binary-format": "mach-o",
+  "os": "macos",
+  "env": "kext",
+  "vendor": "apple",
+  "target-family": [
+    "unix"
+  ],
+  "llvm-target": "x86_64-apple-macosx",
+  "data-layout": "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
+  "cpu": "x86-64",
+  "features": "-mmx,-sse3,-ssse3,-sse4.1,-sse4.2,-avx,-avx2,-avx512f,-avx512bw,-avx512cd,-avx512dq,-avx512vl,-fma,-fma4,-xop",
+  "code-model": "kernel",
+  "relocation-model": "static",
+  "disable-redzone": true,
+  "frame-pointer": "always",
+  "panic-strategy": "abort",
+  "stack-probes": {
+    "kind": "inline"
+  },
+  "eh-frame-header": false,
+  "crt-objects-fallback": "false",
+  "dynamic-linking": false,
+  "function-sections": true,
+  "has-rpath": false,
+  "has-thread-local": false,
+  "max-atomic-width": 64,
+  "is-like-darwin": true,
+  "lld-flavor": "darwin",
+  "target-pointer-width": 64,
+  "target-c-int-width": 32,
+  "target-endian": "little"
+}

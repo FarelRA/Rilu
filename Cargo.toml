@@ -1,0 +1,26 @@
+# Rilu workspace (virtual). Members are added explicitly per crate at M0 —
+# never add a glob that would pull hosts/ tools into the kext graph.
+# fuzz/ (separate cargo-fuzz workspace) is excluded.
+
+[workspace]
+resolver = "3"
+members = []
+exclude = ["fuzz"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = 0
+strip = "none" # ld64/strip handles the final Mach-O; keep symbols for kxld
+overflow-checks = true # kernel arithmetic must fail loudly, never wrap silently
+
+[profile.dev]
+panic = "abort"
+opt-level = 1

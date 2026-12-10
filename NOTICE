@@ -1,0 +1,11 @@
+Rilu
+Copyright (c) 2026 the Rilu contributors
+
+Rilu is a clean-room reimplementation of ideas and interfaces studied from Lilu
+(https://github.com/acidanthera/Lilu), which is Copyright (c) 2016-2026 vit9696 and
+contributors and is licensed under the BSD 3-Clause License. No Lilu source code is
+copied into Rilu. Lilu is a reference for behaviour, not a source dependency.
+
+The plugin ABI, the Mach-O kext format, and the names of Apple kernel interfaces are
+compatibility facts, not Rilu inventions. Apple, macOS, IOKit, XNU, and related marks are
+trademarks of Apple Inc. Rilu is not affiliated with or endorsed by Apple.

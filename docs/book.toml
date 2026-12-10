@@ -1,0 +1,13 @@
+[book]
+title = "Rilu — architecture and engineering"
+description = "A from-scratch Rust reimplementation of the Lilu kernel framework"
+authors = ["the Rilu contributors"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "../dist/book"
+
+[output.html]
+default-theme = "ayu"
+preferred-dark-theme = "ayu"

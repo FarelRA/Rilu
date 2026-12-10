@@ -1,0 +1,23 @@
+# Rilu CODEOWNERS — replace placeholder teams with real GitHub teams before first public release.
+# Kernel / unsafe surface: needs a kernel reviewer (not the author).
+crates/rilu-murky/        @rilu/kernel
+crates/rilu-hack/         @rilu/kernel
+crates/rilu/              @rilu/kernel
+crates/rilu-plugin-sys/   @rilu/kernel @rilu/abi
+
+# ABI surface: needs an ABI reviewer.
+crates/rilu-abi/          @rilu/abi
+crates/rilu-plugin/       @rilu/abi
+crates/rilu-plugin-macros/ @rilu/abi
+docs/src/reference/abi.md               @rilu/abi
+
+# Release / supply chain.
+.github/                  @rilu/release
+hosts/xtask/              @rilu/release @rilu/kernel
+deny.toml                 @rilu/release
+rust-toolchain.toml       @rilu/release @rilu/kernel
+targets/                  @rilu/kernel @rilu/release
+hosts/                     @rilu/release @rilu/kernel
+examples/                 @rilu/abi
+tests/                    @rilu/kernel @rilu/abi
+fuzz/                     @rilu/kernel
