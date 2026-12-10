@@ -255,6 +255,9 @@ fn str_ref(s: &str) -> StrRef {
 
 impl HostBackend for SysBackend {
     fn log(&self, level: u32, msg: &str) {
+        // Serial mirror: VM evidence channel (COM1 captured verbatim).
+        rilu_murky::serial_write(msg.as_bytes());
+        rilu_murky::serial_write(b"\n");
         if let Some(host) = self.host {
             // SAFETY: host.log per ABI (level, StrRef) contract.
             unsafe { (host.log)(level, str_ref(msg)) };
@@ -746,6 +749,7 @@ pub fn plugin_kmod_start<P: Plugin>(
     desc_cell: &'static DescriptorCell,
     desc: PluginDescriptorV1,
 ) -> i32 {
+    rilu_murky::serial_write(b"PLUGIN-START\n");
     let Some(host) = host_api() else {
         rilu_murky::log_str(0, "rilu-plugin: host table missing/incompatible");
         return rilu_abi::KERN_FAILURE;
@@ -763,6 +767,7 @@ pub fn plugin_kmod_start<P: Plugin>(
     let st = unsafe { (host.register)(desc_cell.as_ptr(), core::ptr::addr_of_mut!(out)) };
     match st {
         Status::OK => {
+            rilu_murky::serial_write(b"PLUGIN-REGISTERED\n");
             cell.token.store(out.token, Ordering::Release);
             cell.granted
                 .store(out.granted_capabilities, Ordering::Release);

@@ -32,6 +32,14 @@ fi
 
 mcopy -s -i "$OUT" "$KEXT" ::/EFI/OC/Kexts/Rilu.kext
 
+# Extra kexts (comma-separated dirs, e.g. example plugin bundle).
+IFS=',' read -ra EXTRA_ARR <<< "${EXTRA_KEXTS:-}"
+for extra in "${EXTRA_ARR[@]}"; do
+    [[ -n "$extra" ]] || continue
+    mcopy -s -i "$OUT" "$extra" "::/EFI/OC/Kexts/$(basename "$extra")"
+    echo "inject: added extra kext $extra"
+done
+
 # Isolation: STRIP_PERSONALITY=1 removes IOKitPersonalities from the
 # injected copy's Info.plist (pure-kmod load path, no class lookup).
 if [[ "${STRIP_PERSONALITY:-}" == "1" || "${STRIP_PERSONALITY:-}" == "true" ]]; then
@@ -73,6 +81,20 @@ if mode != "config-only" and not any(e.get("BundlePath") == "Rilu.kext" for e in
         "MinKernel": "25.0.0",
         "PlistPath": "Contents/Info.plist",
     })
+import os as _os
+for _extra in [x for x in _os.environ.get("EXTRA_KEXTS", "").split(",") if x.strip()]:
+    _bundle = _os.path.basename(_extra.rstrip("/"))
+    if not any(e.get("BundlePath") == _bundle for e in add):
+        add.append({
+            "Arch": "x86_64",
+            "BundlePath": _bundle,
+            "Comment": "Rilu VM test extra",
+            "Enabled": True,
+            "ExecutablePath": f"Contents/MacOS/{_bundle.removesuffix('.kext')}",
+            "MaxKernel": "",
+            "MinKernel": "25.0.0",
+            "PlistPath": "Contents/Info.plist",
+        })
 nv = cfg.setdefault("NVRAM", {}).setdefault("Add", {}).setdefault(
     "7C436110-AB2A-4BBB-A880-0A28C84DAF11", {})
 extra = os.environ.get("RILU_BOOTARGS_EXTRA", "").strip()

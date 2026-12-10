@@ -135,7 +135,7 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
     rilu_murky::log_str(2, "rilu: phase A symbols loaded");
     rilu_murky::serial_write(b"RILU-SYMBOLS-OK\n");
     // Self-check: resolve a known kernel symbol and read its first byte.
-    match table.resolve(&img, &["_IOLog"]) {
+    match table.resolve(&img, &["_panic", "_version", "_IOLog"]) {
         Ok(sym) => {
             let mut byte = [0u8; 1];
             match table.read(&mem, &img, &sym, 0, &mut byte) {

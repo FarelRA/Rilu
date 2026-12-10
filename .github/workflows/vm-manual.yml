@@ -68,6 +68,8 @@ jobs:
           key: tahoe-recovery-${{ steps.week.outputs.week }}-macpro71
       - name: Build Rilu.kext
         run: cargo +1.100.1 run -p xtask -- build-kext
+      - name: Build example plugin kext
+        run: cargo +1.100.1 run -p xtask -- plugin build
       - name: Build Tahoe recovery ISO (skipped on cache hit)
         env:
           OUT: ${{ github.workspace }}/dist/Tahoe_Recovery.iso
@@ -76,6 +78,10 @@ jobs:
         with:
           name: Rilu-kext-${{ github.sha }}
           path: dist/Rilu.kext
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Example-kext-${{ github.sha }}
+          path: dist/Example.kext
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Tahoe-recovery-iso
@@ -123,6 +129,10 @@ jobs:
           path: ${{ runner.temp }}/kext
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          name: Example-kext-${{ github.sha }}
+          path: ${{ runner.temp }}/example
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
           name: Tahoe-recovery-iso
           path: ${{ runner.temp }}/recovery
       - name: Inject Rilu.kext into OpenCore BOOT.img
@@ -133,10 +143,15 @@ jobs:
           # upload-artifact strips the .kext dir itself; bundle root is
           # two levels above Contents/MacOS/Rilu in the download.
           BIN=$(find "${{ runner.temp }}/kext" -path '*/Contents/MacOS/Rilu' -type f | head -n1)
+          EXAMPLE_BIN=$(find "${{ runner.temp }}/example" -path '*/Contents/MacOS/Example' -type f | head -n1)
+          EXAMPLE_DIR=""
+          if [ -n "$EXAMPLE_BIN" ]; then
+            EXAMPLE_DIR=$(dirname "$(dirname "$(dirname "$EXAMPLE_BIN")")")
+          fi
           test -n "$BIN" || { echo "Rilu executable not found in downloaded artifact:"; find "${{ runner.temp }}/kext" | head -n 30; exit 1; }
           KEXT=$(dirname "$(dirname "$(dirname "$BIN")")")
           if [ "${{ inputs.inject_rilu }}" = "true" ]; then
-            RILU_MODE="${{ inputs.mode }}" STRIP_PERSONALITY="${{ inputs.strip_personality }}" tests/vm/inject.sh \
+            RILU_MODE="${{ inputs.mode }}" STRIP_PERSONALITY="${{ inputs.strip_personality }}" EXTRA_KEXTS="$EXAMPLE_DIR" tests/vm/inject.sh \
               "${{ runner.temp }}/longqt/LongQT-OpenCore-v0.7.iso" \
               "$KEXT" \
               "${{ runner.temp }}/BOOT.img"
