@@ -775,6 +775,16 @@ pub fn plugin_kmod_start<P: Plugin>(
         }
         Status::DISABLED => rilu_abi::KERN_SUCCESS,
         _ => {
+            // Debug: surface the register status on serial (hex low nibble).
+            let digit = u8::try_from(st.raw() & 0xf).unwrap_or(0);
+            let ch = if digit < 10 {
+                b'0'.checked_add(digit).unwrap_or(b'0')
+            } else {
+                b'a'.checked_add(digit.wrapping_sub(10)).unwrap_or(b'a')
+            };
+            rilu_murky::serial_write(b"PLUGIN-REGISTER-FAIL=");
+            rilu_murky::serial_write(&[ch]);
+            rilu_murky::serial_write(b"\n");
             rilu_murky::log_str(0, "rilu-plugin: register failed");
             rilu_abi::KERN_FAILURE
         }
