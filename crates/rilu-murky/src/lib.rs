@@ -1418,7 +1418,10 @@ impl rilu_pristine::services::NvramBackend for MurkyNvramBackend {
             // boot preloader's mirror (OpenCore VM evidence: /options
             // unpopulated at Phase B, /chosen boot-args present).
             match murky_device_property_inner("IODeviceTree:/options", name, out) {
-                Err(rilu_abi::Status::NOT_FOUND) => {
+                // NOT_FOUND: var/entry absent there. UNSUPPORTED: present
+                // but non-OSData on /options (guest evidence: string-typed
+                // boot-args prop) — /chosen carries the OSData mirror.
+                Err(rilu_abi::Status::NOT_FOUND | rilu_abi::Status::UNSUPPORTED) => {
                     murky_device_property_inner("IODeviceTree:/chosen", name, out)
                 }
                 other => other,
