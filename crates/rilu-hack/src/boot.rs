@@ -12,7 +12,7 @@
 //!   late-registered plugins (M2 registry) still receive it exactly once.
 
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use rilu_abi::Status;
 use rilu_murky::{KernelAlloc, KernelMemory};
@@ -29,6 +29,16 @@ pub static PHASE_A_DONE: AtomicBool = AtomicBool::new(false);
 pub static PHASE_B_STARTED: AtomicBool = AtomicBool::new(false);
 /// Phase B completed (`on_user_ready` deliverable).
 pub static USER_READY: AtomicBool = AtomicBool::new(false);
+/// Phase B scheduling claimed (first schedule wins; retries chain from
+/// the trampoline itself).
+pub static PHASE_B_SCHEDULED: AtomicBool = AtomicBool::new(false);
+/// Phase B root-mount retry count.
+pub static PHASE_B_ATTEMPTS: AtomicU32 = AtomicU32::new(0);
+/// Max Phase B retries before delivering anyway (fail-soft): 200 × 100 ms
+/// ≈ 20 s of mountroot grace.
+pub const MAX_PHASE_B_ATTEMPTS: u32 = 200;
+/// Phase B retry interval (nanoseconds).
+pub const PHASE_B_RETRY_NS: u64 = 100_000_000;
 
 /// `true` once Phase A succeeded.
 #[must_use]
@@ -198,9 +208,18 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
 
 /// Phase B body (runs on the one-shot `thread_call` worker).
 /// M1: marks user-ready. M3 adds device/EFI/NVRAM/FileIO delivery.
+///
+/// Root-mount wait (guest evidence 2026-12-10): the collection-load
+/// callbacks run before mountroot (`rootvnode` unset — every absolute
+/// `vnode_lookup` fails ENOENT), so file-backed services cannot work
+/// until the root filesystem mounts. Phase B therefore probes
+/// `root_ready()` and re-schedules itself (100 ms × up to
+/// [`MAX_PHASE_B_ATTEMPTS`]) before delivering `on_user_ready`; on
+/// exhaustion it delivers anyway (fail-soft, matching v1 inertness).
+/// Delivery itself stays exactly-once via `PHASE_B_STARTED`.
 pub fn phase_b() {
-    if PHASE_B_STARTED.swap(true, Ordering::AcqRel) {
-        return; // exactly once
+    if PHASE_B_STARTED.load(Ordering::Acquire) {
+        return; // already delivered
     }
     if !is_phase_a_done() {
         // Phase B without Phase A is a logic error upstream; stay inert
@@ -208,8 +227,30 @@ pub fn phase_b() {
         rilu_murky::log_str(0, "rilu: phase B skipped (phase A incomplete)");
         return;
     }
+    if !rilu_murky::root_ready() {
+        let attempt = PHASE_B_ATTEMPTS
+            .fetch_add(1, Ordering::AcqRel)
+            .saturating_add(1);
+        if attempt < MAX_PHASE_B_ATTEMPTS
+            && rilu_murky::schedule_once_delayed(
+                phase_b_trampoline,
+                core::ptr::null_mut(),
+                PHASE_B_RETRY_NS,
+            ) == Status::OK
+        {
+            return; // retry pending
+        }
+        rilu_murky::log_str(
+            1,
+            "rilu: phase B root mount not seen; delivering anyway (fail-soft)",
+        );
+    }
+    if PHASE_B_STARTED.swap(true, Ordering::AcqRel) {
+        return; // exactly once
+    }
     USER_READY.store(true, Ordering::Release);
-    rilu_murky::log_str(2, "rilu: phase B done (user-ready)");
+    rilu_murky::serial_write(b"RILU-PHASEB-OK\n");
+    rilu_murky::log_str(2, "rilu: phase B done (user-ready, root mounted)");
     crate::registry::deliver_user_ready();
 }
 
@@ -281,8 +322,14 @@ pub fn schedule_phase_b() -> Result<(), Status> {
     if !is_phase_a_done() {
         return Err(Status::WRONG_CONTEXT);
     }
+    if PHASE_B_SCHEDULED.swap(true, Ordering::AcqRel) {
+        return Ok(()); // first schedule (and its retry chain) owns Phase B
+    }
     match rilu_murky::schedule_once(phase_b_trampoline, core::ptr::null_mut()) {
         Status::OK => Ok(()),
-        other => Err(other),
+        other => {
+            PHASE_B_SCHEDULED.store(false, Ordering::Release);
+            Err(other)
+        }
     }
 }

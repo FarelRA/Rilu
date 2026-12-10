@@ -53,6 +53,13 @@ unsafe extern "C" {
     );
     /// XNU `thread_call_enter`.
     pub fn thread_call_enter(param: *mut c_void);
+    /// XNU `thread_call_enter_delayed` (`osfmk/kern/thread_call.h`):
+    /// deadline in absolute-time ticks.
+    pub fn thread_call_enter_delayed(param: *mut c_void, deadline: u64) -> i32;
+    /// XNU `nanoseconds_to_absolutetime`: ns → absolute-time ticks
+    /// (the conversion Lilu's `kern_start.cpp` uses for delayed calls;
+    /// `mach_timebase_info` itself is a syscall trap, not kext-callable).
+    pub fn nanoseconds_to_absolutetime(nsec: u64, abs: *mut u64);
     /// XNU `thread_call_free`.
     pub fn thread_call_free(param: *mut c_void);
     /// XNU `PE_parse_boot_argn`: 1 (non-zero) when the arg is present.
@@ -163,6 +170,73 @@ pub fn schedule_once(
             thread_call_enter(param);
         }
         rilu_abi::Status::OK
+    }
+}
+
+/// Schedule `func(param, arg)` once after `delay_ns` (same intentional
+/// param leak as [`schedule_once`]). Used for Phase B root-mount retry.
+/// Host-mock runs the callback inline (no clock in the mock).
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // documented contract on schedule_once
+pub fn schedule_once_delayed(
+    func: unsafe extern "C" fn(*mut c_void, *mut c_void),
+    arg: *mut c_void,
+    delay_ns: u64,
+) -> rilu_abi::Status {
+    #[cfg(feature = "host-mock")]
+    {
+        let _ = delay_ns;
+        // SAFETY: host-mock inline contract as in schedule_once.
+        unsafe { func(core::ptr::null_mut(), arg) };
+        rilu_abi::Status::OK
+    }
+    #[cfg(not(feature = "host-mock"))]
+    {
+        // SAFETY: thread_call_allocate/setup per XNU contracts; the param
+        // allocation outlives the callback by intentional leak.
+        unsafe {
+            let param = thread_call_allocate();
+            if param.is_null() {
+                return rilu_abi::Status::NO_MEMORY;
+            }
+            thread_call_setup(param, func, arg);
+            let mut ticks: u64 = 0;
+            nanoseconds_to_absolutetime(delay_ns, &raw mut ticks);
+            let deadline = mach_absolute_time().saturating_add(ticks);
+            thread_call_enter_delayed(param, deadline);
+        }
+        rilu_abi::Status::OK
+    }
+}
+
+/// `true` once the root filesystem is mounted (`rootvnode` set).
+/// Probe: `vnode_lookup("/")` succeeds only post-mountroot; pre-mount
+/// namei fails ENOENT ("rootvnode is not set" in guest evidence).
+/// Thread context only (may sleep in the lookup).
+#[must_use]
+pub fn root_ready() -> bool {
+    #[cfg(feature = "host-mock")]
+    {
+        true
+    }
+    #[cfg(not(feature = "host-mock"))]
+    {
+        // SAFETY: NULL template = running thread's context (Lilu pattern).
+        let ctx = unsafe { vfs_context_create(core::ptr::null_mut()) };
+        if ctx.is_null() {
+            return false;
+        }
+        let mut vp: *mut c_void = core::ptr::null_mut();
+        // SAFETY: "/" is a string literal; vp receives the root vnode
+        // (iocount held) on success or stays null on failure.
+        let err = unsafe { vnode_lookup(c"/".as_ptr(), 0, &raw mut vp, ctx) };
+        let ready = err == 0 && !vp.is_null();
+        if ready {
+            // SAFETY: vp iocount from the successful lookup; dropped once.
+            unsafe { vnode_put(vp) };
+        }
+        // SAFETY: ctx from vfs_context_create above; released once.
+        unsafe { vfs_context_rele(ctx) };
+        ready
     }
 }
 
