@@ -17,6 +17,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 rilu-host = { path = "../hosts/rilu-host" }
 rilu-pristine = { path = "../crates/rilu-pristine" }
+rilu-abi = { path = "../crates/rilu-abi" }
 
 [[bin]]
 name = "macho_parse"
@@ -25,3 +26,15 @@ path = "fuzz_targets/macho_parse.rs"
 [[bin]]
 name = "boot_args"
 path = "fuzz_targets/boot_args.rs"
+
+[[bin]]
+name = "abi_descriptor"
+path = "fuzz_targets/abi_descriptor.rs"
+
+[[bin]]
+name = "hde64_decode"
+path = "fuzz_targets/hde64_decode.rs"
+
+[[bin]]
+name = "lzvn_decode"
+path = "fuzz_targets/lzvn_decode.rs"

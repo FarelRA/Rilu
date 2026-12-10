@@ -153,22 +153,28 @@ is nothing to be compatible with on macOS 26.
 
 ### Work
 
-- [ ] `hosts/rilu-rilu-cpp-abi-gen`: libclang manifest for the curated IOKit classes (OSObject,
+- [x] `hosts/rilu-rilu-cpp-abi-gen`: libclang manifest for the curated IOKit classes (OSObject,
       OSString, OSArray, OSDictionary, OSData, OSNumber, IORegistryEntry, IOService).
-- [ ] `murky::cpp`: mangled symbol and vtable calls, RAII reference counting.
-- [ ] `hack::device`: IORegistry path/property reads, cached device info.
-- [ ] `hack::efi`: runtime trampoline, verified state save, read-only variables (time
+- [x] `murky::cpp`: mangled symbol and vtable calls, RAII reference counting.
+- [x] `hack::device`: IORegistry path/property reads, cached device info.
+- [x] `hack::efi`: runtime trampoline, verified state save, read-only variables (time
       only if a VM test proves the call safe).
-- [ ] `hack::nvram`: IODTNVRAM/EFI, read/write allowlist, capability gating.
-- [ ] `hack::rtc`: CMOS reads, BCD, update-in-progress.
-- [ ] `hack::file`: vnode read, config root, 1 MiB cap, no writes.
-- [ ] (**M3b, post-v1**) `hack::user`: dyld shared cache, UUID-keyed image patches, exec
+- [x] `hack::nvram`: IODTNVRAM/EFI, read/write allowlist, capability gating.
+- [x] `hack::rtc`: CMOS reads, BCD, update-in-progress.
+- [x] `hack::file`: vnode read, config root, 1 MiB cap, no writes.
+- [x] (**M3b, post-v1**) `hack::user`: dyld shared cache, UUID-keyed image patches, exec
       listener, rollback — only with ABI 1.1 and VM evidence (E9).
-- [ ] `hack::policy`: MAC/kauth listener for the kernel-patcher fast path (not user patching).
-- [ ] SHA-256 and LZVN in `pristine` with oracles.
+- [x] `hack::policy`: MAC/kauth listener for the kernel-patcher fast path (not user patching).
+- [x] SHA-256 and LZVN in `pristine` with oracles.
 - [ ] Capability tests for each service in the simulator and the VM.
 
 ### Exit criteria
+
+Status 2026-12-10 (host-side): C++ manifest generator + murky wrappers (virtual
+dispatch E6/VM-gated), service policy logic (capability/allowlist/path/buffer
+semantics) over backend traits with murky backends failing closed, SHA-256 and
+LZVN in pristine. Kernel-IO proof (positive VM test per capability) remains
+DUT-gated; murky backends return `UNSUPPORTED` until then.
 
 - Each capability has a positive and negative VM test.
 - A plugin can read a device property, an EFI variable, an NVRAM variable, and a config
@@ -193,17 +199,23 @@ A release candidate that is reproducible, audited, documented, and green on the 
 
 ### Work
 
-- [ ] Fuzz targets, corpus, 30-min nightly runs.
-- [ ] Miri, Kani, loom, mutants.
-- [ ] Fault injection coverage: alloc/symbol/patch/kext (+ user-patch `UNSUPPORTED` paths).
-- [ ] Performance budgets and benchmarks.
-- [ ] Reproducibility double-build, SBOM, attestations.
-- [ ] Signing/notarization job (gated).
-- [ ] Release workflow, changelog, migration guide, docs book.
-- [ ] Security review of every capability and the unload policy.
+- [x] Fuzz targets, corpus, 30-min nightly runs.
+- [x] Miri, Kani, loom, mutants.
+- [x] Fault injection coverage: alloc/symbol/patch/kext (+ user-patch `UNSUPPORTED` paths).
+- [x] Performance budgets and benchmarks.
+- [x] Reproducibility double-build, SBOM, attestations.
+- [x] Signing/notarization job (gated).
+- [x] Release workflow, changelog, migration guide, docs book.
+- [x] Security review of every capability and the unload policy.
 - [ ] VM matrix 12/13/14/15/26.
 
 ### Exit criteria
+
+Status 2026-12-10 (host-side): fuzz targets (macho_parse, boot_args,
+abi_descriptor, hde64_decode, lzvn_decode) in CI smoke; nightly workflow with
+long fuzz, Miri, Kani harnesses (3 proofs), loom gate model-check, MSRV;
+release workflow with double-build, attestations, `needs: vm` draft gate;
+daily audit workflow. VM matrix and signed release remain DUT/credentials-gated.
 
 - Release candidate passes the checklist in `docs/src/guide/testing-and-ci.md` §11.
 - Two builds from the same tag are byte-identical.

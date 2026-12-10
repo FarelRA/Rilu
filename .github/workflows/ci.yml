@@ -24,7 +24,10 @@ jobs:
         with:
           toolchains: "1.100.1"
       - run: cargo +1.100.1 fmt --all --check
-      - run: cargo +1.100.1 clippy --workspace --all-targets --all-features -- -D warnings
+      # --all-features enables pristine/loom (pulls std) which conflicts
+      # with the kext panic_handler in `rilu`; clippy it separately.
+      - run: cargo +1.100.1 clippy --workspace --exclude rilu --all-targets --all-features -- -D warnings
+      - run: cargo +1.100.1 clippy -p rilu --all-targets --all-features -- -D warnings
       - name: Host tests (kernel entry crate cannot link on the host; golden gate included)
         run: cargo +1.100.1 test --workspace --exclude rilu
       - run: cargo +1.100.1 test --workspace --doc --exclude rilu

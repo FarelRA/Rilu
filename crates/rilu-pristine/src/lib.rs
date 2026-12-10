@@ -15,12 +15,22 @@
 
 extern crate alloc;
 
+/// Exactly-once phase gate (loom-checkable).
+pub mod gate;
 /// HDE64 instruction-length decoder (whole-instruction patch validation).
 pub mod hde64;
 /// HDE64 opcode table data (BSD-2-Clause port, see `hde64` docs).
 pub mod hde64_table;
 /// Patch journal (stage/commit/revert with TOCTOU + overlap checks).
 pub mod journal;
+/// LZVN decompression (Apple lzvn format, bounded single-shot).
+pub mod lzvn;
+/// RTC/CMOS pure decoding (BCD, 12/24-hour).
+pub mod rtc;
+/// Platform-service backend traits (buffer semantics).
+pub mod services;
+/// SHA-256 (FIPS 180-4) for UUID derivation and image hashing.
+pub mod sha256;
 
 use rilu_abi::Status;
 
@@ -215,5 +225,74 @@ mod tests {
             Some(None)
         );
         assert_eq!(boot_args::find(&args, "rilu.missing"), None);
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use crate::hde64;
+    use crate::journal::{Journal, MemoryAccess, PatchKind, RecordState};
+    use alloc::alloc::Global;
+    use rilu_abi::Status;
+
+    /// Bounded proof: decode never panics and a successful length is 1..=15.
+    #[kani::proof]
+    fn hde64_length_bound() {
+        let bytes: [u8; 16] = kani::any();
+        if let Some(dec) = hde64::decode(&bytes) {
+            assert!(dec.len >= 1 && dec.len <= 15);
+        }
+        let _ = hde64::covers_whole_instructions(&bytes);
+    }
+
+    struct OneCell {
+        data: [u8; 4],
+    }
+    impl MemoryAccess for OneCell {
+        fn read_bytes(&self, _addr: u64, out: &mut [u8]) -> Result<(), Status> {
+            let n = out.len().min(4);
+            out[..n].copy_from_slice(&self.data[..n]);
+            Ok(())
+        }
+        fn write_bytes(&self, _addr: u64, bytes: &[u8]) -> Result<(), Status> {
+            let n = bytes.len().min(4);
+            let _ = n;
+            Ok(())
+        }
+    }
+
+    /// Bounded proof: repeated revert cannot double-free / double-apply;
+    /// after first revert the record is consistently Reverted.
+    #[kani::proof]
+    fn journal_no_double_free() {
+        let mem = OneCell {
+            data: [0x55, 0x90, 0, 0],
+        };
+        let mut journal = Journal::new(Global);
+        let base: u8 = kani::any();
+        kani::assume(base < 4);
+        let id = journal
+            .stage(
+                1,
+                0x1000 + u64::from(base),
+                PatchKind::Bytes,
+                &[0x55],
+                &[0x90],
+                b"kani",
+                false,
+            )
+            .unwrap_or(0);
+        if id != 0 {
+            let _ = journal.commit(id, &mem, false, None);
+            let _ = journal.revert(id, &mem);
+            let again = journal.revert(id, &mem);
+            assert!(again.is_err());
+            for rec in journal.records() {
+                assert!(matches!(
+                    rec.state,
+                    RecordState::Staged | RecordState::Live | RecordState::Reverted
+                ));
+            }
+        }
     }
 }

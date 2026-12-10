@@ -433,69 +433,129 @@ fn buffer_precheck(out: *mut u8, out_len: *mut u64) -> Result<(), Status> {
     Ok(())
 }
 
+fn str_arg<'a>(s: StrRef, max: u64) -> Result<&'a str, Status> {
+    let bytes = rilu_murky::validated_slice(s.ptr, s.len, max)?;
+    core::str::from_utf8(bytes).map_err(|_| Status::INVALID_ARGUMENT)
+}
+
+fn out_buffer<'a>(out: *mut u8, out_len: *mut u64) -> Result<(&'a mut [u8], &'a mut u64), Status> {
+    buffer_precheck(out, out_len)?;
+    // SAFETY: buffer_precheck validated out_len non-null and out/capacity
+    // consistency; capacity comes from the caller's *out_len.
+    unsafe {
+        let len_ref = &mut *out_len;
+        let cap = usize::try_from(*len_ref).unwrap_or(usize::MAX);
+        let buf =
+            rilu_murky::validated_slice_mut(out, u64::try_from(cap).unwrap_or(u64::MAX), 1 << 20)?;
+        Ok((buf, len_ref))
+    }
+}
+
 unsafe extern "C" fn device_get_property(
     token: u32,
-    _device_path: StrRef,
-    _key: StrRef,
+    device_path: StrRef,
+    key: StrRef,
     out: *mut u8,
     out_len: *mut u64,
 ) -> Status {
-    if buffer_precheck(out, out_len).is_err() {
-        return Status::INVALID_ARGUMENT;
+    let path = match str_arg(device_path, 256) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let key = match str_arg(key, 256) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let (buf, len) = match out_buffer(out, out_len) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    match rilu_hack::services::device_property(
+        token,
+        &rilu_murky::MurkyDeviceBackend,
+        path,
+        key,
+        buf,
+        len,
+    ) {
+        Ok(_) => Status::OK,
+        Err(e) => e,
     }
-    // SAFETY: out_len checked non-null by buffer_precheck.
-    let needed = unsafe { &mut *out_len };
-    status_of(rilu_hack::services::device_property(token, needed))
 }
 
 unsafe extern "C" fn efi_get_variable(
     token: u32,
-    _name: StrRef,
+    name: StrRef,
     out: *mut u8,
     out_len: *mut u64,
 ) -> Status {
-    if buffer_precheck(out, out_len).is_err() {
-        return Status::INVALID_ARGUMENT;
+    let name = match str_arg(name, 256) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let (buf, len) = match out_buffer(out, out_len) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    match rilu_hack::services::efi_variable(token, &rilu_murky::MurkyEfiBackend, name, buf, len) {
+        Ok(_) => Status::OK,
+        Err(e) => e,
     }
-    // SAFETY: out_len checked non-null above.
-    let needed = unsafe { &mut *out_len };
-    status_of(rilu_hack::services::efi_variable(token, needed))
 }
 
 unsafe extern "C" fn nvram_get(
     token: u32,
-    _name: StrRef,
+    name: StrRef,
     out: *mut u8,
     out_len: *mut u64,
 ) -> Status {
-    if buffer_precheck(out, out_len).is_err() {
-        return Status::INVALID_ARGUMENT;
+    let name = match str_arg(name, 256) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let (buf, len) = match out_buffer(out, out_len) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    match rilu_hack::services::nvram_get(token, &rilu_murky::MurkyNvramBackend, name, buf, len) {
+        Ok(_) => Status::OK,
+        Err(e) => e,
     }
-    // SAFETY: out_len checked non-null above.
-    let needed = unsafe { &mut *out_len };
-    status_of(rilu_hack::services::nvram_get(token, needed))
 }
 
-unsafe extern "C" fn nvram_set(
-    token: u32,
-    _name: StrRef,
-    _value: rilu_abi::SliceRef<u8>,
-) -> Status {
-    status_of(rilu_hack::services::nvram_set(token))
+unsafe extern "C" fn nvram_set(token: u32, name: StrRef, value: rilu_abi::SliceRef<u8>) -> Status {
+    let name = match str_arg(name, 256) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let bytes = match rilu_murky::validated_slice(value.ptr, value.len, 4096) {
+        Ok(b) => b,
+        Err(e) => return e,
+    };
+    match rilu_hack::services::nvram_set(token, &rilu_murky::MurkyNvramBackend, name, bytes) {
+        Ok(()) => Status::OK,
+        Err(e) => e,
+    }
 }
 
 unsafe extern "C" fn files_read(
     token: u32,
-    _path: StrRef,
+    path: StrRef,
     out: *mut u8,
     out_len: *mut u64,
 ) -> Status {
-    if buffer_precheck(out, out_len).is_err() {
-        return Status::INVALID_ARGUMENT;
+    let path = match str_arg(path, 256) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let (buf, len) = match out_buffer(out, out_len) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    match rilu_hack::services::file_read(token, &rilu_murky::MurkyFileBackend, path, buf, len) {
+        Ok(_) => Status::OK,
+        Err(e) => e,
     }
-    // SAFETY: out_len checked non-null above.
-    let needed = unsafe { &mut *out_len };
-    status_of(rilu_hack::services::file_read(token, needed))
 }
 
 unsafe extern "C" fn boot_get(

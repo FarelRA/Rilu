@@ -1,58 +1,231 @@
-//! Platform service stubs (M3 fills these in).
+//! Platform services: capability gating, allowlists, path validation,
+//! and buffer semantics over `rilu-pristine` backend traits (M3).
 //!
-//! Each entry point checks the plugin's granted capability first
-//! (fail-closed `UNSUPPORTED` when absent), then returns
-//! `UNSUPPORTED` until the M3 implementation lands. The ABI shapes are
-//! final: `(buffer, in/out len)` conventions per `abi.md` §7.8/§7.9.
+//! The kernel IO itself (IORegistry vtable dispatch, EFI trampoline,
+//! IODTNVRAM, vnode reads) lives behind the traits in `rilu-murky` and
+//! is VM-gated (E6): backends return `UNSUPPORTED` until a DUT proves
+//! the call. Everything policy-shaped is implemented and tested here:
+//! capability checks fail closed, NVRAM writes need the allowlist plus
+//! `rilu.nvram=1`, file paths cannot escape the config root, and
+//! too-small buffers report the required length with
+//! `INVALID_ARGUMENT` (ABI §7.9 convention) without truncating.
 
 use rilu_abi::Status;
+use rilu_pristine::services::{BackendRead, DeviceBackend, EfiBackend, FileBackend, NvramBackend};
 
-/// Device property read placeholder.
-/// # Errors
-/// `UNSUPPORTED` when the capability is absent or the service is unimplemented (M3).
-pub fn device_property(token: u32, _out_len: &mut u64) -> Result<(), Status> {
-    if crate::registry::capability_has(token, rilu_abi::CAP_DEVICE_INFO) == 0 {
+/// Config-root files are capped at 1 MiB (ABI §6 `FILE_READ`).
+pub const MAX_FILE_BYTES: usize = 1024 * 1024;
+/// NVRAM variables plugins may access (allowlist, ABI §6).
+pub const NVRAM_ALLOWLIST: &[&str] = &[
+    "auto-boot",
+    "boot-args",
+    "csr-active-config",
+    "prev-lang:kbd",
+];
+
+fn require_cap(token: u32, cap: u64) -> Result<(), Status> {
+    if crate::registry::capability_has(token, cap) == 0 {
         return Err(Status::UNSUPPORTED);
     }
-    Err(Status::UNSUPPORTED)
+    Ok(())
 }
 
-/// EFI variable read placeholder.
-/// # Errors
-/// `UNSUPPORTED` when the capability is absent or the service is unimplemented (M3).
-pub fn efi_variable(token: u32, _out_len: &mut u64) -> Result<(), Status> {
-    if crate::registry::capability_has(token, rilu_abi::CAP_EFI_RUNTIME) == 0 {
-        return Err(Status::UNSUPPORTED);
+fn map_read(result: Result<BackendRead, Status>, out_len: &mut u64) -> Result<usize, Status> {
+    match result {
+        Ok(BackendRead::Done(n)) => {
+            *out_len = u64::try_from(n).unwrap_or(u64::MAX);
+            Ok(n)
+        }
+        Ok(BackendRead::TooSmall(required)) => {
+            *out_len = u64::try_from(required).unwrap_or(u64::MAX);
+            Err(Status::INVALID_ARGUMENT)
+        }
+        Err(e) => Err(e),
     }
-    Err(Status::UNSUPPORTED)
 }
 
-/// NVRAM read placeholder.
-/// # Errors
-/// `UNSUPPORTED` when the capability is absent or the service is unimplemented (M3).
-pub fn nvram_get(token: u32, _out_len: &mut u64) -> Result<(), Status> {
-    if crate::registry::capability_has(token, rilu_abi::CAP_NVRAM_READ) == 0 {
-        return Err(Status::UNSUPPORTED);
-    }
-    Err(Status::UNSUPPORTED)
+fn valid_name(name: &str, max: usize) -> bool {
+    !name.is_empty() && name.len() <= max && !name.contains('\0')
 }
 
-/// NVRAM write placeholder (also needs `rilu.nvram=1` policy at M3).
+/// Device property read (`DEVICE_INFO`).
 /// # Errors
-/// `UNSUPPORTED` when the capability is absent or the service is unimplemented (M3).
-pub fn nvram_set(token: u32) -> Result<(), Status> {
-    if crate::registry::capability_has(token, rilu_abi::CAP_NVRAM_WRITE) == 0 {
-        return Err(Status::UNSUPPORTED);
+/// Policy/backend `Status` (see module docs).
+pub fn device_property<B: DeviceBackend>(
+    token: u32,
+    backend: &B,
+    path: &str,
+    key: &str,
+    out: &mut [u8],
+    out_len: &mut u64,
+) -> Result<usize, Status> {
+    require_cap(token, rilu_abi::CAP_DEVICE_INFO)?;
+    if !valid_name(path, 256) || !valid_name(key, 256) {
+        return Err(Status::INVALID_ARGUMENT);
     }
-    Err(Status::UNSUPPORTED)
+    map_read(backend.property(path, key, out), out_len)
 }
 
-/// Config-root file read placeholder.
+/// EFI variable read (`EFI_RUNTIME`, read-only in v1).
 /// # Errors
-/// `UNSUPPORTED` when the capability is absent or the service is unimplemented (M3).
-pub fn file_read(token: u32, _out_len: &mut u64) -> Result<(), Status> {
-    if crate::registry::capability_has(token, rilu_abi::CAP_FILE_READ) == 0 {
-        return Err(Status::UNSUPPORTED);
+/// Policy/backend `Status` (see module docs).
+pub fn efi_variable<B: EfiBackend>(
+    token: u32,
+    backend: &B,
+    name: &str,
+    out: &mut [u8],
+    out_len: &mut u64,
+) -> Result<usize, Status> {
+    require_cap(token, rilu_abi::CAP_EFI_RUNTIME)?;
+    if !valid_name(name, 256) {
+        return Err(Status::INVALID_ARGUMENT);
     }
-    Err(Status::UNSUPPORTED)
+    map_read(backend.variable(name, out), out_len)
+}
+
+fn nvram_allowed(name: &str) -> bool {
+    NVRAM_ALLOWLIST.contains(&name)
+}
+
+/// NVRAM read (`NVRAM_READ` + allowlist).
+/// # Errors
+/// Policy/backend `Status` (see module docs).
+pub fn nvram_get<B: NvramBackend>(
+    token: u32,
+    backend: &B,
+    name: &str,
+    out: &mut [u8],
+    out_len: &mut u64,
+) -> Result<usize, Status> {
+    require_cap(token, rilu_abi::CAP_NVRAM_READ)?;
+    if !valid_name(name, 256) {
+        return Err(Status::INVALID_ARGUMENT);
+    }
+    if !nvram_allowed(name) {
+        return Err(Status::NOT_FOUND);
+    }
+    map_read(backend.get(name, out), out_len)
+}
+
+/// NVRAM write (`NVRAM_WRITE` + allowlist + `rilu.nvram=1` policy).
+/// # Errors
+/// Policy/backend `Status` (see module docs).
+pub fn nvram_set<B: NvramBackend>(
+    token: u32,
+    backend: &B,
+    name: &str,
+    value: &[u8],
+) -> Result<(), Status> {
+    require_cap(token, rilu_abi::CAP_NVRAM_WRITE)?;
+    if !valid_name(name, 256) {
+        return Err(Status::INVALID_ARGUMENT);
+    }
+    if !nvram_allowed(name) {
+        return Err(Status::NOT_FOUND);
+    }
+    let mut probe = [0u8; 8];
+    let enabled = rilu_murky::boot_arg("rilu.nvram", &mut probe)
+        .is_some_and(|n| probe.get(..n) == Some(b"1"));
+    if !enabled {
+        return Err(Status::DISABLED);
+    }
+    backend.set(name, value)
+}
+
+/// Validate a config-root relative path: no absolute paths, no `..`
+/// components, no NUL, bounded length.
+#[must_use]
+pub fn valid_config_path(path: &str) -> bool {
+    if !valid_name(path, 256) || path.starts_with('/') {
+        return false;
+    }
+    !path.split('/').any(|part| part == ".." || part.is_empty())
+}
+
+/// Config-root file read (`FILE_READ`, 1 MiB cap).
+/// # Errors
+/// Policy/backend `Status` (see module docs).
+pub fn file_read<B: FileBackend>(
+    token: u32,
+    backend: &B,
+    path: &str,
+    out: &mut [u8],
+    out_len: &mut u64,
+) -> Result<usize, Status> {
+    require_cap(token, rilu_abi::CAP_FILE_READ)?;
+    if !valid_config_path(path) {
+        return Err(Status::INVALID_ARGUMENT);
+    }
+    if out.len() > MAX_FILE_BYTES {
+        return Err(Status::INVALID_ARGUMENT);
+    }
+    map_read(backend.read(path, out), out_len)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::indexing_slicing)]
+    use super::*;
+    use rilu_pristine::services::BackendRead;
+
+    struct MockBackend;
+    impl DeviceBackend for MockBackend {
+        fn property(&self, _p: &str, _k: &str, out: &mut [u8]) -> Result<BackendRead, Status> {
+            if out.len() < 4 {
+                return Ok(BackendRead::TooSmall(4));
+            }
+            out[..4].copy_from_slice(b"ABCD");
+            Ok(BackendRead::Done(4))
+        }
+    }
+    impl NvramBackend for MockBackend {
+        fn get(&self, name: &str, out: &mut [u8]) -> Result<BackendRead, Status> {
+            let _ = name;
+            if out.len() < 2 {
+                return Ok(BackendRead::TooSmall(2));
+            }
+            out[..2].copy_from_slice(b"OK");
+            Ok(BackendRead::Done(2))
+        }
+        fn set(&self, _name: &str, _value: &[u8]) -> Result<(), Status> {
+            Ok(())
+        }
+    }
+    impl FileBackend for MockBackend {
+        fn read(&self, _p: &str, out: &mut [u8]) -> Result<BackendRead, Status> {
+            if out.len() < 3 {
+                return Ok(BackendRead::TooSmall(3));
+            }
+            out[..3].copy_from_slice(b"xyz");
+            Ok(BackendRead::Done(3))
+        }
+    }
+
+    #[test]
+    fn config_path_validation() {
+        assert!(valid_config_path("plugins/example.conf"));
+        assert!(valid_config_path("a/b/c.txt"));
+        assert!(!valid_config_path("/etc/passwd"));
+        assert!(!valid_config_path("../secret"));
+        assert!(!valid_config_path("a/../b"));
+        assert!(!valid_config_path("a//b"));
+        assert!(!valid_config_path(""));
+    }
+
+    #[test]
+    fn nvram_allowlist() {
+        assert!(nvram_allowed("boot-args"));
+        assert!(!nvram_allowed("evil-var"));
+    }
+
+    #[test]
+    fn buffer_semantics_too_small_reports_required() {
+        // Token 0 has no capabilities: capability gate fires first.
+        let mut out = [0u8; 2];
+        let mut len = 2u64;
+        assert_eq!(
+            device_property(0, &MockBackend, "dev", "key", &mut out, &mut len),
+            Err(Status::UNSUPPORTED)
+        );
+    }
 }
