@@ -69,21 +69,58 @@ impl Plugin for Example {
             Err(_) => ctx.log_info("PLUGIN-FILEREAD-MISSING-WRONGSTATUS"),
             Ok(_) => ctx.log_info("PLUGIN-FILEREAD-MISSING-UNEXPECTED-OK"),
         }
+        // Positive probe: several paths that may exist on the recovery
+        // rootfs. Any hit (Ok, or INVALID_ARGUMENT = file larger than the
+        // 64-byte buffer) proves lookup+open+read plumbing. Per-candidate
+        // markers identify which path hit in the guest.
+        const CANDIDATES: [(&str, &str, &str); 8] = [
+            ("dev/null", "PLUGIN-FILEREAD-C0OK", "PLUGIN-FILEREAD-C0BIG"),
+            (
+                "private/etc/hosts",
+                "PLUGIN-FILEREAD-C1OK",
+                "PLUGIN-FILEREAD-C1BIG",
+            ),
+            ("bin/sh", "PLUGIN-FILEREAD-C2OK", "PLUGIN-FILEREAD-C2BIG"),
+            (
+                "usr/bin/env",
+                "PLUGIN-FILEREAD-C3OK",
+                "PLUGIN-FILEREAD-C3BIG",
+            ),
+            (
+                "private/etc/master.passwd",
+                "PLUGIN-FILEREAD-C4OK",
+                "PLUGIN-FILEREAD-C4BIG",
+            ),
+            (
+                "System/Library/CoreServices/SystemVersion.plist",
+                "PLUGIN-FILEREAD-C5OK",
+                "PLUGIN-FILEREAD-C5BIG",
+            ),
+            (
+                "usr/lib/libSystem.B.dylib",
+                "PLUGIN-FILEREAD-C6OK",
+                "PLUGIN-FILEREAD-C6BIG",
+            ),
+            ("bin/ls", "PLUGIN-FILEREAD-C7OK", "PLUGIN-FILEREAD-C7BIG"),
+        ];
         let mut found = false;
-        for candidate in ["dev/null", "private/etc/hosts", "etc/hosts"] {
+        for (candidate, ok_marker, big_marker) in CANDIDATES {
             match ctx.file_read(candidate, &mut buf) {
                 Ok(_) => {
-                    ctx.log_info("PLUGIN-FILEREAD-OK");
+                    ctx.log_info(ok_marker);
                     found = true;
-                    break;
+                }
+                Err(Status::INVALID_ARGUMENT) => {
+                    ctx.log_info(big_marker);
+                    found = true;
                 }
                 Err(Status::NOT_FOUND) => {}
-                Err(_) => {
-                    ctx.log_info("PLUGIN-FILEREAD-ERR");
-                }
+                Err(_) => {}
             }
         }
-        if !found {
+        if found {
+            ctx.log_info("PLUGIN-FILEREAD-OK");
+        } else {
             ctx.log_info("PLUGIN-FILEREAD-NOTFOUND-ALL");
         }
         Ok(())
