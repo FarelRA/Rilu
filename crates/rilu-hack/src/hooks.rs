@@ -95,7 +95,10 @@ pub fn create(
     let (target_addr, _symbol) = resolve_target(hook_id)?;
     let mut entry = [0u8; 32];
     KernelMemory.read_bytes(target_addr, &mut entry)?;
-    let plan = rilu_pristine::trampoline::plan_trampoline_prologue(&entry, 5)?;
+    // Plan for >= 12 bytes so the entry can use either a rel32 jump
+    // (5 bytes + NOPs) or the absolute movabs jump (12 bytes) when the
+    // exec page lands outside rel32 range of the target.
+    let plan = rilu_pristine::trampoline::plan_trampoline_prologue(&entry, 12)?;
     let prologue = entry.get(..plan.copy_len).ok_or(Status::INVALID_ARGUMENT)?;
     let (page_addr, layout) = rilu_murky::build_trampoline(prologue, target_addr, callback, arg)?;
     let detour_addr = page_addr
