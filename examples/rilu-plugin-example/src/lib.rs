@@ -46,12 +46,7 @@ pub struct Example {
         ("com.apple.driver.AppleACPIPlatform", "", ""),
         ("com.apple.iokit.IOPCIFamily", "", ""),
         ("com.apple.filesystems.apfs", "", ""),
-        ("com.apple.iokit.IOGraphicsFamily", "", ""),
         ("com.apple.driver.AppleGraphicsControl", "", ""),
-        ("com.apple.iokit.IOHIDFamily", "", ""),
-        ("com.apple.iokit.IOAudioFamily", "", ""),
-        ("com.apple.driver.AppleUSBEHCI", "", ""),
-        ("com.apple.driver.AppleUSBUHCI", "", ""),
     ],
     min_host = "1.0.0",
     max_host = "0",
@@ -197,23 +192,6 @@ impl Plugin for Example {
         ctx.log_info(kext.identifier());
         if kext.uuid().iter().any(|b| *b != 0) {
             ctx.log_info("PLUGIN-KEVT-UUIDNZ");
-        }
-        // Late-callback probes (discovery): OSBoolean targets that only
-        // exist after PCI configuration / console init completes.
-        {
-            let mut buf = [0u8; 64];
-            if matches!(
-                ctx.device_property("/", "IOConsoleLocked", &mut buf),
-                Ok(_) | Err(Status::INVALID_ARGUMENT)
-            ) {
-                ctx.log_info("PLUGIN-DEVBOOL-LATE");
-            }
-            if matches!(
-                ctx.device_property("IODeviceTree:/IOPCIBridge@0", "IOPCIConfigured", &mut buf),
-                Ok(_) | Err(Status::INVALID_ARGUMENT)
-            ) {
-                ctx.log_info("PLUGIN-DEVBOOL-LATE2");
-            }
         }
         Ok(())
     }
