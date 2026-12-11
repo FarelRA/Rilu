@@ -208,6 +208,7 @@ impl Example {
             ("IODeviceTree:/efi", "has-terminal", "PLUGIN-DEVDISC-B"),
             ("IODeviceTree:/efi", "firmware-revision", "PLUGIN-DEVDISC-C"),
             ("/", "OSPrelinkKextCount", "PLUGIN-DEVDISC-D"),
+            ("/", "IOConsoleLocked", "PLUGIN-DEVDISC-E"),
         ] {
             match ctx.device_property(path, key, &mut devbuf) {
                 Ok(_) | Err(Status::INVALID_ARGUMENT) => ctx.log_info(marker),
