@@ -1,0 +1,595 @@
+//! `RestrictEvents` — a Rilu plugin (author crate).
+//!
+//! M5 second migration: a port of acidanthera/RestrictEvents'
+//! code-signing-validation half to the Rilu SDK. The original hooks
+//! `cs_validate_page` (`BigSur`+) / `cs_validate_range` (Sierra–
+//! Catalina) via Lilu `routeMultiple`, calls the original, then
+//! performs path-gated find/replace edits on the validated page
+//! (`performReplacements`: model whitelist strings in System
+//! Information / `SPMemoryReporter` / `AboutExtension`, CPU brand
+//! string and core-count unlock in the shared cache's
+//! `AppleSystemInfo`, and the `DiskArbitrationAgent` readable-disk
+//! case). The Rilu equivalent is the ADR-0014 typed
+//! `cs_validate_page` hook: the plugin-sys shim resolves the vnode
+//! path and hands the author callback the page as `&mut [u8]` plus
+//! a safe call-original closure; this crate contains only the
+//! pure replacement logic.
+//!
+//! Documented deltas from the Lilu original:
+//! - The `TrustedBSD` exec policy (`revblock` process blacklist) is
+//!   not ported: v1 has no kauth-policy registration surface.
+//! - `revpatch`/`revblock`/`revcpu`/`revcpuname` are read from boot
+//!   args only; the NVRAM vendor-GUID fallback needs an allowlist
+//!   entry the v1 NVRAM policy does not grant.
+//! - The CPU brand replacement requires `revcpuname=<brand>`; the
+//!   CPUID-derived default brand and core-count detection have no
+//!   SDK v1 equivalent (the find string defaults to the 4-core
+//!   `Quad-Core Intel Core i5` form, and the shared-cache
+//!   core-count unlock is not ported).
+//! - `asset` / `sbvmm` / `f16c` patching (`SoftwareUpdate`, HV
+//!   routing) is not ported; on Tahoe the `cs_validate_page`
+//!   signature used here is the `BigSur`+ form the original routes.
+//! - A brand longer than the find string is refused (the safe
+//!   helper never writes past the match, unlike Lilu's blind
+//!   `memcpy` of `replaceSize` bytes).
+//!
+//! This crate is pristine safe Rust: `#![forbid(unsafe_code)]`,
+//! depends only on `rilu-plugin`. Entry code lives in the
+//! generated `rilu-plugin-restrictevents-kext` glue crate; never
+//! add it here.
+
+#![no_std]
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
+
+use rilu_plugin::prelude::*;
+
+/// System Information binary (Catalina+ path).
+const PATH_SYSINFO: &str =
+    "/System/Applications/Utilities/System Information.app/Contents/MacOS/System Information";
+/// `SPMemoryReporter` binary.
+const PATH_SPMEM: &str =
+    "/System/Library/SystemProfiler/SPMemoryReporter.spreporter/Contents/MacOS/SPMemoryReporter";
+/// `AboutExtension` binary (Ventura+).
+const PATH_ABOUT_EXT: &str =
+    "/System/Library/ExtensionKit/Extensions/AboutExtension.appex/Contents/MacOS/AboutExtension";
+/// `DiskArbitrationAgent` binary.
+const PATH_DISKARB: &str =
+    "/System/Library/Frameworks/DiskArbitration.framework/Versions/A/Support/DiskArbitrationAgent";
+/// Shared-cache prefixes (`UserPatcher::matchSharedCachePath`).
+const CACHE_PREFIX_VENTURA: &str =
+    "/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64";
+/// Shared-cache prefix, BigSur/Monterey form.
+const CACHE_PREFIX_LEGACY: &str = "/System/Library/dyld/dyld_shared_cache_x86_64";
+
+/// Model find/replace pairs by index (1-based; 0 = none), mirroring
+/// the original's `modelFindPatch` selection. Sizes include the NUL
+/// where the original uses `sizeof`, and exclude it for `MacPro7,`
+/// (partial matching, per the original comment).
+const MODEL_PAIRS: [(u32, &[u8], &[u8]); 3] = [
+    (1, b"MacPro7,", b"HacPro7,"),
+    (2, b"MacBookAir\0", b"HacBookAir\0"),
+    (3, b"MacBookPro10\0", b"HacBookPro10\0"),
+];
+
+/// Shared-cache model whitelist (`memFindPatch`/`memReplPatch`).
+const MEM_FIND: &[u8] = b"MacBookAir\0MacBookPro10\0";
+/// Replacement for [`MEM_FIND`].
+const MEM_REPL: &[u8] = b"HacBookAir\0HacBookPro10\0";
+
+/// `DiskArbitrationAgent` readable-disk case bytes.
+const DISK_FIND: &[u8] = &[0x83, 0xF8, 0x02];
+/// Replacement for [`DISK_FIND`].
+const DISK_REPL: &[u8] = &[0x83, 0xF8, 0x0F];
+
+/// Default CPU find string (`"\0Quad-Core Intel Core i5"` form with
+/// both NULs, as in the original's `sizeof` patch sizes).
+const CPU_FIND_DEFAULT: &[u8] = b"\0Quad-Core Intel Core i5\0";
+
+/// Maximum CPU replacement length (`\0` + 47-char brand + `\0`).
+const CPU_REPL_CAP: usize = 49;
+
+/// Snapshot of the replacement configuration (pure data; the hook
+/// callback snapshots the statics below once per validation).
+#[derive(Debug, Clone, Copy)]
+struct RevConfig {
+    enable_cpu_name: bool,
+    enable_disk: bool,
+    needs_mem: bool,
+    model_idx: u32,
+    cpu_find: &'static [u8],
+    cpu_repl: [u8; CPU_REPL_CAP],
+    cpu_repl_len: usize,
+}
+
+impl RevConfig {
+    /// Model (find, replace) pair for `model_idx`, if any.
+    fn model_pair(&self) -> Option<(&'static [u8], &'static [u8])> {
+        MODEL_PAIRS
+            .iter()
+            .find(|(idx, _, _)| *idx == self.model_idx)
+            .map(|(_, f, r)| (*f, *r))
+    }
+}
+
+/// `revpatch=memtab` / auto memory-UI patching enable (static; set
+/// at arm time, cleared on Apple firmware in Phase B).
+static ENABLE_MEM: AtomicBool = AtomicBool::new(false);
+/// `revpatch=pci` / auto PCI-UI patching enable (only gates model
+/// selection, mirroring the original's load-time condition).
+static ENABLE_PCI: AtomicBool = AtomicBool::new(false);
+/// `revpatch=cpuname` / auto CPU-name patching enable.
+static ENABLE_CPU_NAME: AtomicBool = AtomicBool::new(false);
+/// `revpatch=diskread` `DiskArbitration` patching enable.
+static ENABLE_DISK: AtomicBool = AtomicBool::new(false);
+/// Model needs the memory whitelist patch (MacBookAir/Pro10).
+static NEEDS_MEM: AtomicBool = AtomicBool::new(false);
+/// Selected model pair index (0 = none).
+static MODEL_IDX: AtomicU32 = AtomicU32::new(0);
+/// CPU replacement bytes (`\0` + brand + `\0`).
+static CPU_REPL: [AtomicU8; CPU_REPL_CAP] = [const { AtomicU8::new(0) }; CPU_REPL_CAP];
+/// Valid CPU replacement length (0 = patching inactive).
+static CPU_REPL_LEN: AtomicUsize = AtomicUsize::new(0);
+
+/// Snapshot the live configuration statics.
+fn snapshot_config() -> RevConfig {
+    let mut cpu_repl = [0u8; CPU_REPL_CAP];
+    for (i, cell) in CPU_REPL.iter().enumerate() {
+        if let Some(slot) = cpu_repl.get_mut(i) {
+            *slot = cell.load(Ordering::Acquire);
+        }
+    }
+    RevConfig {
+        enable_cpu_name: ENABLE_CPU_NAME.load(Ordering::Acquire),
+        enable_disk: ENABLE_DISK.load(Ordering::Acquire),
+        needs_mem: NEEDS_MEM.load(Ordering::Acquire),
+        model_idx: MODEL_IDX.load(Ordering::Acquire),
+        cpu_find: CPU_FIND_DEFAULT,
+        cpu_repl,
+        cpu_repl_len: CPU_REPL_LEN.load(Ordering::Acquire).min(CPU_REPL_CAP),
+    }
+}
+
+/// `true` when `haystack` contains `needle` (byte substring).
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+/// Replace every occurrence of `find` in `data` with `repl`,
+/// mirroring Lilu `findAndReplaceWithMask` without a mask:
+/// `memcpy(repl)` at each match, scanning resumes after the
+/// replacement. Fail-closed deltas: an empty `find`, or a `repl`
+/// longer than `find`, replaces nothing (the original writes
+/// `replaceSize` bytes blindly).
+fn find_replace(data: &mut [u8], find: &[u8], repl: &[u8]) -> bool {
+    if find.is_empty() || repl.len() > find.len() {
+        return false;
+    }
+    let mut replaced = false;
+    let mut offset = 0usize;
+    while offset <= data.len()
+        && let Some(end) = offset.checked_add(find.len())
+        && end <= data.len()
+    {
+        let Some(idx) = data
+            .get(offset..)
+            .and_then(|tail| tail.windows(find.len()).position(|w| w == find))
+        else {
+            break;
+        };
+        let Some(at) = offset.checked_add(idx) else {
+            break;
+        };
+        let Some(stop) = at.checked_add(repl.len()) else {
+            break;
+        };
+        let Some(slot) = data.get_mut(at..stop) else {
+            break;
+        };
+        slot.copy_from_slice(repl);
+        replaced = true;
+        // Lilu advances by replaceSize; for an empty replacement
+        // advance by find.len() so the scan always makes progress.
+        let move_by = if repl.is_empty() {
+            find.len()
+        } else {
+            repl.len()
+        };
+        let Some(next) = at.checked_add(move_by) else {
+            break;
+        };
+        offset = next;
+    }
+    replaced
+}
+
+/// `UserPatcher::matchSharedCachePath` for `BigSur`+ suffix rules:
+/// known dyld cache prefix, optional `h` (Haswell; accepted
+/// unconditionally — documented superset of Lilu's AVX2 gate),
+/// then the Monterey+ suffix skip (optional `.`, optional `0`,
+/// optional digit), then end of string.
+fn is_shared_cache_path(path: &str) -> bool {
+    let rest = if let Some(r) = path.strip_prefix(CACHE_PREFIX_VENTURA) {
+        r
+    } else if let Some(r) = path.strip_prefix(CACHE_PREFIX_LEGACY) {
+        r
+    } else {
+        return false;
+    };
+    let mut rest = rest.as_bytes();
+    // Skip one byte when the head matches (checked slice tail).
+    for skip in b"h.0" {
+        if rest.first() == Some(skip) {
+            rest = rest.get(1..).unwrap_or(&[]);
+        }
+    }
+    if matches!(rest.first(), Some(b'1'..=b'9')) {
+        rest = rest.get(1..).unwrap_or(&[]);
+    }
+    rest.is_empty()
+}
+
+/// The original's `performReplacements`: path-gated find/replace
+/// on a validated page. Returns the number of replacement sites
+/// patched (the branch taken; `> 0` means an edit happened).
+fn perform_replacements(path: &str, data: &mut [u8], cfg: &RevConfig) -> u32 {
+    let model = cfg.model_pair();
+    if let Some((find, repl)) = model
+        && path == PATH_ABOUT_EXT
+    {
+        if find_replace(data, find, repl) {
+            return 1;
+        }
+    } else if let Some((find, repl)) = model
+        && path == PATH_SYSINFO
+    {
+        if find_replace(data, find, repl) {
+            return 1;
+        }
+    } else if cfg.needs_mem
+        && model.is_some()
+        && path == PATH_SPMEM
+        && let Some((find, repl)) = model
+    {
+        if find_replace(data, find, repl) {
+            return 1;
+        }
+    } else if cfg.enable_disk && path == PATH_DISKARB {
+        if find_replace(data, DISK_FIND, DISK_REPL) {
+            return 1;
+        }
+    } else if is_shared_cache_path(path) {
+        let mut edits = 0u32;
+        if cfg.needs_mem && find_replace(data, MEM_FIND, MEM_REPL) {
+            edits = edits.saturating_add(1);
+        }
+        if cfg.enable_cpu_name && cfg.cpu_repl_len > 0 {
+            let Some(repl) = cfg.cpu_repl.get(..cfg.cpu_repl_len) else {
+                return edits;
+            };
+            if find_replace(data, cfg.cpu_find, repl) {
+                return edits.saturating_add(1);
+            }
+        }
+        return edits;
+    }
+    0
+}
+
+/// `cs_validate_page` hook callback (the `BigSur`+ routing): call
+/// the original first, then perform replacements — exactly the
+/// original handler order.
+#[allow(clippy::too_many_arguments)] // mirrors the shim callback signature
+fn cs_page_cb(
+    _arg: usize,
+    orig: CsValidatePageOrig<'_>,
+    path: &str,
+    data: &mut [u8],
+    validated: *mut i32,
+    tainted: *mut i32,
+    nx: *mut i32,
+) -> u32 {
+    orig(data, validated, tainted, nx);
+    let cfg = snapshot_config();
+    perform_replacements(path, data, &cfg)
+}
+
+/// `RestrictEvents` plugin state.
+#[derive(Debug, Default)]
+pub struct RestrictEvents {
+    hook: Option<HookHandle>,
+}
+
+#[rilu_plugin(
+    id = "dev.rilu.plugin.restrictevents",
+    name = "RestrictEvents",
+    capabilities = "kernel_patch, symbol_read, boot_args, device_info",
+    deps = [],
+    min_host = "1.0.0",
+    max_host = "0",
+    min_macos = "12.0.0",
+    max_macos = "0",
+    run_modes = "normal,recovery",
+    disable_args = ["-revoff"],
+)]
+impl Plugin for RestrictEvents {
+    fn init(_ctx: &Context<'_>) -> Result<Self> {
+        Ok(Self::default())
+    }
+
+    fn on_patcher_ready(&mut self, ctx: &mut Context<'_>) -> Result<()> {
+        // revpatch parsing (boot args only; see module deltas).
+        // Default is the original's "auto".
+        let mut value_buf = [0u8; 128];
+        let mut value_len = 0usize;
+        if let Ok(n) = ctx.boot_arg("revpatch", &mut value_buf)
+            && n > 0
+            && let Some(v) = value_buf.get_mut(..n)
+        {
+            value_len = v.len();
+        }
+        let value: &[u8] = if value_len > 0 {
+            value_buf.get(..value_len).unwrap_or(b"auto")
+        } else {
+            b"auto"
+        };
+        let mut enable_mem = contains(value, b"memtab");
+        let mut enable_pci = contains(value, b"pci");
+        let mut enable_cpu = contains(value, b"cpuname");
+        let enable_disk = contains(value, b"diskread");
+        if contains(value, b"auto") {
+            // Real-Mac exclusion (firmwareVendor == Apple) is
+            // corrected in Phase B once /efi is readable; the VM
+            // and typical Hackintosh default is non-Apple.
+            enable_mem = true;
+            enable_pci = true;
+            enable_cpu = true;
+        }
+        ENABLE_MEM.store(enable_mem, Ordering::Release);
+        ENABLE_PCI.store(enable_pci, Ordering::Release);
+        ENABLE_CPU_NAME.store(enable_cpu, Ordering::Release);
+        ENABLE_DISK.store(enable_disk, Ordering::Release);
+
+        // revcpuname: CPU brand replacement (`\0` + brand + `\0`).
+        let mut brand = [0u8; 128];
+        if let Ok(n) = ctx.boot_arg("revcpuname", &mut brand)
+            && n > 0
+            && n.checked_add(2).is_some_and(|need| need <= CPU_REPL_CAP)
+            && brand
+                .get(..n)
+                .is_some_and(|b| b.iter().all(|c| (0x20..=0x7e).contains(c)))
+        {
+            if let Some(cell) = CPU_REPL.first() {
+                cell.store(0, Ordering::Release);
+            }
+            for (i, b) in brand.get(..n).unwrap_or(&[]).iter().enumerate() {
+                if let Some(at) = i.checked_add(1)
+                    && let Some(cell) = CPU_REPL.get(at)
+                {
+                    cell.store(*b, Ordering::Release);
+                }
+            }
+            if let Some(at) = n.checked_add(1)
+                && let Some(cell) = CPU_REPL.get(at)
+            {
+                cell.store(0, Ordering::Release);
+            }
+            if let Some(total) = n.checked_add(2) {
+                CPU_REPL_LEN.store(total, Ordering::Release);
+            }
+        }
+
+        match ctx.hook_cs_validate_page(cs_page_cb, 0) {
+            Ok(handle) => match ctx.hook_enable(handle) {
+                Ok(()) => {
+                    self.hook = Some(handle);
+                    ctx.log_info("REV-ARMED");
+                }
+                Err(Status::INVALID_ARGUMENT) => ctx.log_info("REV-ARMFAIL-INV"),
+                Err(Status::MISMATCH) => ctx.log_info("REV-ARMFAIL-MISMATCH"),
+                Err(Status::UNSUPPORTED) => ctx.log_info("REV-ARMFAIL-UNS"),
+                Err(_) => ctx.log_info("REV-ARMFAIL-OTHER"),
+            },
+            Err(_) => ctx.log_info("REV-ARMFAIL-CREATE"),
+        }
+        Ok(())
+    }
+
+    fn on_user_ready(&mut self, ctx: &mut Context<'_>) -> Result<()> {
+        Self::model_probe(ctx);
+        Self::self_test(ctx);
+        Ok(())
+    }
+
+    fn on_stop(&mut self, ctx: &mut Context<'_>) -> Result<()> {
+        if let Some(handle) = self.hook.take() {
+            ctx.hook_remove(handle)?;
+        }
+        ctx.revert_all()
+    }
+}
+
+impl RestrictEvents {
+    /// Phase-B model/firmware identification: select the model
+    /// pair from the `IODeviceTree` `model` property and apply the
+    /// original's Apple-firmware exclusion for `auto` mem/pci
+    /// patching. Probe failures only log (patching stays at the
+    /// Phase-A defaults, fail-closed for model edits).
+    fn model_probe(ctx: &mut Context<'_>) {
+        let mut model_buf = [0u8; 64];
+        let mut found_len = 0usize;
+        for path in ["IODeviceTree:/", "IODeviceTree:/smbios", "/"] {
+            if let Ok(n) = ctx.device_property(path, "model", &mut model_buf)
+                && n > 0
+            {
+                found_len = n.min(model_buf.len());
+                break;
+            }
+        }
+        if found_len == 0 {
+            ctx.log_info("REV-MODEL-MISS");
+        } else if let Ok(model) = core::str::from_utf8(model_buf.get(..found_len).unwrap_or(&[])) {
+            let trimmed = model.trim_end_matches('\0');
+            let idx = if trimmed.starts_with("MacPro7,1") {
+                1
+            } else if trimmed.starts_with("MacBookAir") {
+                NEEDS_MEM.store(true, Ordering::Release);
+                2
+            } else if trimmed.starts_with("MacBookPro10") {
+                NEEDS_MEM.store(true, Ordering::Release);
+                3
+            } else {
+                0
+            };
+            // Original gates modelFindPatch on mem|pci UI patching.
+            let gated = if ENABLE_MEM.load(Ordering::Acquire) || ENABLE_PCI.load(Ordering::Acquire)
+            {
+                idx
+            } else {
+                0
+            };
+            MODEL_IDX.store(gated, Ordering::Release);
+            if idx == 0 {
+                ctx.log_info("REV-MODEL-OTHER");
+            } else {
+                ctx.log_info("REV-MODEL-OK");
+            }
+        } else {
+            ctx.log_info("REV-MODEL-MISS");
+        }
+        // Firmware vendor (`/efi`): Apple firmware disables the
+        // auto mem/pci UI patching in the original.
+        let mut vendor = [0u8; 32];
+        match ctx.device_property("/efi", "firmware-vendor", &mut vendor) {
+            Ok(n) if n > 0 => {
+                let bytes = vendor.get(..n.min(vendor.len())).unwrap_or(&[]);
+                if bytes.starts_with(b"Apple") {
+                    ENABLE_MEM.store(false, Ordering::Release);
+                    ctx.log_info("REV-VENDOR-APPLE");
+                } else {
+                    ctx.log_info("REV-VENDOR-OTHER");
+                }
+            }
+            _ => ctx.log_info("REV-VENDOR-MISS"),
+        }
+    }
+
+    /// Guest self-test of the pure replacement logic on synthetic
+    /// pages (the live hook proof is `HOOKPAGE-FIRED` in the shim):
+    /// model string in System Information, disk bytes in
+    /// `DiskArbitrationAgent`, mem + CPU strings in a shared-cache
+    /// page. Any failure logs `REV-SELFTEST-FAIL`.
+    fn self_test(ctx: &mut Context<'_>) {
+        let cfg = RevConfig {
+            enable_cpu_name: true,
+            enable_disk: true,
+            needs_mem: true,
+            model_idx: 2,
+            cpu_find: CPU_FIND_DEFAULT,
+            cpu_repl: {
+                let mut r = [0u8; CPU_REPL_CAP];
+                let brand = b"\0TestBrand\0";
+                if let Some(dst) = r.get_mut(..brand.len()) {
+                    dst.copy_from_slice(brand);
+                }
+                r
+            },
+            cpu_repl_len: 11,
+        };
+        let mut ok = true;
+        // 1. System Information model replacement.
+        let mut page = [0u8; 64];
+        if let Some(dst) = page.get_mut(..MEM_FIND.len()) {
+            dst.copy_from_slice(MEM_FIND);
+        }
+        // Model pair for MacBookAir matches the first mem string;
+        // embed the model find explicitly for the SysInfo branch.
+        let mut page1 = [0u8; 64];
+        if let Some(dst) = page1.get_mut(..11) {
+            dst.copy_from_slice(b"MacBookAir\0");
+        }
+        ok &= perform_replacements(PATH_SYSINFO, &mut page1, &cfg) == 1
+            && page1.starts_with(b"HacBookAir\0");
+        // 2. DiskArbitrationAgent byte case.
+        let mut page2 = [0u8; 16];
+        if let Some(dst) = page2.get_mut(..3) {
+            dst.copy_from_slice(DISK_FIND);
+        }
+        ok &= perform_replacements(PATH_DISKARB, &mut page2, &cfg) == 1
+            && page2.starts_with(&[0x83, 0xF8, 0x0F]);
+        // 3. Shared-cache mem whitelist.
+        let cache_path =
+            "/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64.01";
+        ok &= perform_replacements(cache_path, &mut page, &cfg) >= 1
+            && page.starts_with(b"HacBookAir\0");
+        // 4. Shared-cache CPU brand.
+        let mut page4 = [0u8; 64];
+        if let Some(dst) = page4.get_mut(..CPU_FIND_DEFAULT.len()) {
+            dst.copy_from_slice(CPU_FIND_DEFAULT);
+        }
+        ok &=
+            perform_replacements(cache_path, &mut page4, &cfg) == 1 && page4.get(1) == Some(&b'T');
+        if ok {
+            ctx.log_info("REV-SELFTEST-OK");
+        } else {
+            ctx.log_info("REV-SELFTEST-FAIL");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_replace_all_occurrences_and_bounds() {
+        let mut data = *b"xxMacBookAir\0yyMacBookAir\0zz";
+        assert!(find_replace(&mut data, b"MacBookAir\0", b"HacBookAir\0"));
+        assert!(data.starts_with(b"xxHacBookAir\0yyHacBookAir\0"));
+        // repl longer than find fails closed.
+        let mut data2 = *b"abcabc";
+        assert!(!find_replace(&mut data2, b"ab", b"xyz"));
+        assert_eq!(&data2, b"abcabc");
+        // empty find fails closed.
+        assert!(!find_replace(&mut data2, b"", b"x"));
+    }
+
+    #[test]
+    fn shared_cache_path_rules() {
+        assert!(is_shared_cache_path(
+            "/System/Library/dyld/dyld_shared_cache_x86_64"
+        ));
+        assert!(is_shared_cache_path(
+            "/System/Library/dyld/dyld_shared_cache_x86_64.01"
+        ));
+        assert!(is_shared_cache_path(
+            "/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.1"
+        ));
+        assert!(!is_shared_cache_path(
+            "/System/Library/dyld/dyld_shared_cache_x86_64x"
+        ));
+        assert!(!is_shared_cache_path("/bin/ls"));
+    }
+
+    #[test]
+    fn perform_replacements_gates_by_path() {
+        let cfg = RevConfig {
+            enable_cpu_name: true,
+            enable_disk: true,
+            needs_mem: true,
+            model_idx: 2,
+            cpu_find: CPU_FIND_DEFAULT,
+            cpu_repl: [0; CPU_REPL_CAP],
+            cpu_repl_len: 0,
+        };
+        // Wrong path: no edit.
+        let mut data = *b"MacBookAir\0";
+        assert_eq!(perform_replacements("/bin/ls", &mut data, &cfg), 0);
+        assert_eq!(&data, b"MacBookAir\0");
+        // Right path: edited.
+        assert_eq!(perform_replacements(PATH_SYSINFO, &mut data, &cfg), 1);
+        assert_eq!(&data, b"HacBookAir\0");
+    }
+}

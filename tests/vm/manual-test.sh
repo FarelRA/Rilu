@@ -120,6 +120,12 @@ grep -qx "CRYPT-PATCHED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # Typed hook (ADR-0014): armed + fired with call-original in guest.
 grep -qx "PLUGIN-HOOK-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "HOOK-FIRED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# RestrictEvents migration (M5): vn_getpath resolved at Phase A, page
+# hook armed + fired in guest, pure replacement logic self-test OK.
+grep -qx "RILU-VNPATH-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+grep -qx "REV-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+grep -qx "HOOKPAGE-FIRED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+grep -qx "REV-SELFTEST-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # Live post-registration delivery: AppleGraphicsControl loads late
 # (after both registrations); its identifier line must appear after
 # the first PLUGIN-REGISTERED line (polling listener, not snapshot).

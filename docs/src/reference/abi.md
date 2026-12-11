@@ -783,7 +783,11 @@ compiler/ABI assumptions that Rust's own const asserts cannot.
 
 - No raw addresses. `SymbolId`/`KextId` are opaque.
 - No arbitrary kernel function calls. `JumpToSymbol` targets must be resolved symbols.
-- No plugin-authored code in a hot path (v1). Typed hooks are a future ABI extension.
+- No arbitrary plugin-authored code in a hot path. Typed hooks (ADR-0014,
+  ABI 1.2+) run plugin callbacks only at curated registry targets
+  (`HookApiV1`), with call-original trampolines built host-side; the
+  1.3 `vnode_path` helper exists solely so page-hook shims can resolve
+  a vnode path without handing authors a raw pointer.
 - No user-space code injection. Only byte patches to existing images.
 - No file writes, NVRAM writes by default, or EFI writes.
 - No dynamic memory ownership across the boundary. The host copies everything.

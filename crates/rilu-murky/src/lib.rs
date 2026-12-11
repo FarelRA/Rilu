@@ -952,6 +952,79 @@ pub fn build_trampoline(
     }
 }
 
+/// Resolved `_vn_getpath` address (set once in Phase A by `rilu-hack`
+/// from the kernel symtab; 0 = unavailable). Resolved at runtime, not
+/// linked: `_vn_getpath` is absent from Lilu's golden import set, so
+/// the ADR-0011 manifest (golden-verified) cannot carry it, and a
+/// direct import would also need an audit allowlist exception. The
+/// symtab route matches the ADR-0014 hook-target pattern.
+pub static VN_GETPATH_ADDR: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(0);
+
+/// Store the Phase-A-resolved `_vn_getpath` address (see
+/// [`VN_GETPATH_ADDR`]).
+pub fn store_vn_getpath(addr: u64) {
+    VN_GETPATH_ADDR.store(
+        usize::try_from(addr).unwrap_or(0),
+        core::sync::atomic::Ordering::Release,
+    );
+}
+
+/// Resolve a vnode's path into `buf` via the stored `vn_getpath`
+/// (`int vn_getpath(vnode, char *buf, int *len)`; on success `*len`
+/// includes the NUL terminator). Returns bytes written excluding the
+/// NUL. `vp` is an opaque kernel vnode pointer received by a detour
+/// stub; never dereferenced here beyond passing it to the KPI.
+///
+/// # Errors
+/// `None` when unresolved (host-mock, Phase A miss), `vp` null, or
+/// the KPI reports failure / an out-of-buffer length.
+pub fn vnode_path(vp: usize, buf: &mut [u8]) -> Result<usize, rilu_abi::Status> {
+    #[cfg(feature = "host-mock")]
+    {
+        let _ = (vp, buf);
+        Err(rilu_abi::Status::UNSUPPORTED)
+    }
+    #[cfg(not(feature = "host-mock"))]
+    {
+        use rilu_abi::Status;
+        if vp == 0 || buf.is_empty() {
+            return Err(Status::INVALID_ARGUMENT);
+        }
+        let addr = VN_GETPATH_ADDR.load(core::sync::atomic::Ordering::Acquire);
+        if addr == 0 {
+            return Err(Status::NOT_FOUND);
+        }
+        let mut len = i32::try_from(buf.len()).unwrap_or(i32::MAX);
+        // SAFETY: addr was resolved from the kernel symtab as
+        // `_vn_getpath` in Phase A and stored once before any plugin
+        // callback can run; the transmuted signature matches the XNU
+        // KPI (`sys/vnode.h`). buf is writable for `len` bytes.
+        let f: unsafe extern "C" fn(*mut c_void, *mut u8, *mut i32) -> i32 = unsafe {
+            core::mem::transmute::<usize, unsafe extern "C" fn(*mut c_void, *mut u8, *mut i32) -> i32>(
+                addr,
+            )
+        };
+        // SAFETY: per contract above; len points at a live i32.
+        let ret = unsafe {
+            f(
+                core::ptr::with_exposed_provenance_mut(vp),
+                buf.as_mut_ptr(),
+                &raw mut len,
+            )
+        };
+        if ret != 0 || len < 1 {
+            return Err(Status::NOT_FOUND);
+        }
+        let written = usize::try_from(len).map_err(|_| Status::INVALID_ARGUMENT)?;
+        // len includes the NUL; buffer must have held it.
+        written
+            .checked_sub(1)
+            .filter(|n| *n < buf.len())
+            .ok_or(Status::INVALID_ARGUMENT)
+    }
+}
+
 #[cfg(feature = "host-mock")]
 struct HostGuard;
 

@@ -79,7 +79,7 @@ pub struct TrampolineLayout {
 /// [0]    original trampoline: verbatim prologue copy, then
 ///        `movabs rax, target+copy_len; jmp rax` (no rel32 range limit)
 /// [16-aligned] detour stub (SysV -> callback convention):
-///        sub rsp,8; push r9; push r8          ; stack args a5,a6 + align
+///        push qword [rsp+8]; push r9; push r8  ; stack args a5,a6,a7
 ///        mov r10, orig_trampoline_addr
 ///        mov r11, user_arg
 ///        mov r9, rcx; mov r8, rdx            ; a4,a3 -> callback a6,a5 regs
@@ -89,9 +89,13 @@ pub struct TrampolineLayout {
 ///        add rsp,24; ret
 /// ```
 ///
-/// Callback convention: `fn(orig: usize, arg: usize, a1..a6: usize) -> usize`
-/// (`SysV`; arg registers rdi..r9 plus two stack slots). The original
-/// target's return value passes through in `rax`.
+/// Callback convention: `fn(orig: usize, arg: usize, a1..a7: usize) -> usize`
+/// (`SysV`; arg registers rdi..r9 plus three stack slots). Targets
+/// with fewer than seven arguments simply have the extra slot
+/// ignored by their shim (the pushed `[rsp+8]` value is unread).
+/// Stack alignment is identical to the previous `sub rsp,8` form
+/// (three pushes before `call`). The original target's return
+/// value passes through in `rax`.
 ///
 /// # Errors
 /// `INVALID_ARGUMENT` for an empty or over-long prologue copy.
@@ -125,8 +129,9 @@ pub fn build_trampoline_image<A: Allocator>(
     while img.len() < detour_offset {
         img.push(0x90);
     }
-    // sub rsp, 8
-    img.extend_from_slice(&[0x48, 0x83, 0xEC, 0x08]);
+    // push qword ptr [rsp + 8]  (forwards the target's 7th stack arg;
+    // unread slot for <=6-arg targets; same 4 bytes/frame as sub rsp,8)
+    img.extend_from_slice(&[0xFF, 0x74, 0x24, 0x08]);
     // push r9 ; push r8
     img.extend_from_slice(&[0x41, 0x51, 0x41, 0x50]);
     // mov r10, orig trampoline addr ; mov r11, user arg
@@ -300,7 +305,7 @@ mod tests {
         assert_eq!(&img[14..16], &[0xFF, 0xE0]);
         // detour stub spot checks
         let d = &img[layout.detour_offset..];
-        assert_eq!(&d[0..4], &[0x48, 0x83, 0xEC, 0x08]);
+        assert_eq!(&d[0..4], &[0xFF, 0x74, 0x24, 0x08]);
         assert_eq!(&d[4..8], &[0x41, 0x51, 0x41, 0x50]);
         assert_eq!(&d[8..10], &[0x49, 0xBA]);
         assert_eq!(&d[10..18], &0x1_0000u64.to_le_bytes());

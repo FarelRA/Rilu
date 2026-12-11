@@ -193,6 +193,16 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
         rilu_murky::serial_write(b"RILU-HOOKSYM-FAIL\n");
         rilu_murky::log_str(1, "rilu: curated hook symbol missing in kernel symtab");
     }
+    // RestrictEvents migration: resolve the vn_getpath KPI for the
+    // host-side vnode_path helper (HookApiV1, ABI 1.3). Runtime symtab
+    // resolution, not a linked import (absent from Lilu's golden set).
+    if let Ok(sym) = table.resolve(&img, &["_vn_getpath"]) {
+        rilu_murky::store_vn_getpath(sym.addr);
+        rilu_murky::serial_write(b"RILU-VNPATH-OK\n");
+    } else {
+        rilu_murky::serial_write(b"RILU-VNPATH-MISS\n");
+        rilu_murky::log_str(1, "rilu: _vn_getpath missing in kernel symtab");
+    }
     if phasea_limit() <= 2 {
         rilu_murky::log_str(2, "rilu: phase A limited (no kext enumeration)");
         with_host(|state: &mut HostState| {
