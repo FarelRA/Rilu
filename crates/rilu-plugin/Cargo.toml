@@ -11,8 +11,8 @@ description = "Safe plugin SDK for Rilu: Plugin trait and Context"
 path = "src/lib.rs"
 
 [dependencies]
-rilu-abi = { path = "../rilu-abi" }
-rilu-plugin-macros = { path = "../rilu-plugin-macros" }
+rilu-abi = { version = "1.0.0", path = "../rilu-abi" }
+rilu-plugin-macros = { version = "1.0.0", path = "../rilu-plugin-macros" }
 
 [features]
 default = []
