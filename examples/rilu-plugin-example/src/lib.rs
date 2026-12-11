@@ -41,7 +41,7 @@ pub struct Example {
 #[rilu_plugin(
     id = "dev.rilu.plugin.example",
     name = "Example",
-    capabilities = "kernel_patch, symbol_read, boot_args, file_read, device_info, nvram_read, efi_runtime",
+    capabilities = "kernel_patch, symbol_read, boot_args, file_read, device_info, nvram_read, nvram_write, efi_runtime",
     deps = [
         ("com.apple.driver.AppleACPIPlatform", "", ""),
         ("com.apple.iokit.IOPCIFamily", "", ""),
@@ -151,12 +151,11 @@ impl Plugin for Example {
             Err(_) => ctx.log_info("PLUGIN-NVRAM-MISSING-WRONGSTATUS"),
             Ok(_) => ctx.log_info("PLUGIN-NVRAM-MISSING-UNEXPECTED-OK"),
         }
-        // EFI guest proof (M3/E6): BootOrder exists on OVMF (global GUID
-        // namespace); a missing name must map EFI_NOT_FOUND -> NOT_FOUND.
+        Self::nvram_write_probe(ctx);
+        // EFI guest proof (M3/E6): ConOut/Timeout are global-namespace
+        // variables the OVMF store carries even with no boot entries
+        // (fresh-store BootOrder is absent; guest discovery evidence).
         let mut efibuf = [0u8; 64];
-        // Positive: ConOut/Timeout are global-namespace variables the
-        // OVMF store carries even with no boot entries (fresh-store
-        // BootOrder is absent; guest discovery evidence).
         let mut efi_found = false;
         for var in ["ConOut", "Timeout", "BootOrder"] {
             match ctx.efi_variable(var, &mut efibuf) {
@@ -197,5 +196,28 @@ impl Plugin for Example {
 
     fn on_stop(&mut self, ctx: &mut Context<'_>) -> Result<()> {
         ctx.revert_all()
+    }
+}
+
+impl Example {
+    fn nvram_write_probe(ctx: &mut Context<'_>) {
+        // Idempotent rewrite of the value just read (boot-args unchanged).
+        let mut wbuf = [0u8; 128];
+        match ctx.nvram_get("boot-args", &mut wbuf) {
+            Ok(n) => {
+                let value = wbuf.get(..n).unwrap_or(&[]);
+                match ctx.nvram_set("boot-args", value) {
+                    Ok(()) => ctx.log_info("PLUGIN-NVWRITE-OK"),
+                    Err(Status::DISABLED) => ctx.log_info("PLUGIN-NVWRITE-DISABLED"),
+                    Err(_) => ctx.log_info("PLUGIN-NVWRITE-ERR"),
+                }
+            }
+            Err(_) => ctx.log_info("PLUGIN-NVWRITE-READFAIL"),
+        }
+        match ctx.nvram_set("rilu-missing-var-9f3a", b"x") {
+            Err(Status::NOT_FOUND) => ctx.log_info("PLUGIN-NVWRITE-MISSING"),
+            Err(_) => ctx.log_info("PLUGIN-NVWRITE-MISSING-WRONGSTATUS"),
+            Ok(()) => ctx.log_info("PLUGIN-NVWRITE-MISSING-UNEXPECTED-OK"),
+        }
     }
 }
