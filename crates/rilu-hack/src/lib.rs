@@ -17,6 +17,8 @@ extern crate alloc;
 /// Two-phase boot (Phase A in `kmod_start`, Phase B via one-shot
 /// `thread_call`; no console hook in v1).
 pub mod boot;
+/// Typed hook service (ADR-0014 preconditions 2+3).
+pub mod hooks;
 /// Kernel image discovery (Mach-O parse, KASLR slide, regions, UUID).
 pub mod image;
 /// Kext-load listening: dependency checks and loaded-kext enumeration.
@@ -56,6 +58,10 @@ pub struct HostState {
     pub symbol_handles: Vec<registry::HandleEntry, KernelAlloc>,
     /// Next symbol handle counter.
     pub next_handle: u64,
+    /// Registered typed hooks (ADR-0014).
+    pub hooks: Vec<hooks::HookRecord, KernelAlloc>,
+    /// Next hook handle counter (never 0, never reused in a boot).
+    pub next_hook: u32,
     /// Kernel slide (`header_addr` - linked `__TEXT` vmaddr).
     pub slide: u64,
 }
@@ -73,6 +79,8 @@ impl HostState {
             next_token: 0,
             symbol_handles: Vec::new_in(KernelAlloc),
             next_handle: 0,
+            hooks: Vec::new_in(KernelAlloc),
+            next_hook: 0,
             slide: 0,
         }
     }
