@@ -33,6 +33,11 @@ _IOSimpleLockAlloc
 _IOSimpleLockLock
 _IOSimpleLockUnlock
 _IOSimpleLockFree
+# ADR-0014 spike: executable memory via kernel vm_map (mach/vm_map.h users)
+_vm_allocate
+_vm_protect
+_vm_deallocate
+_kernel_map
 # EFI backend (M3/E6): XNU EFI globals (pexpert/i386/efi.h users)
 _gPEEFISystemTable
 _gPEEFIRuntimeServices
