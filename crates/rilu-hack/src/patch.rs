@@ -13,7 +13,7 @@
 //!   offers `revert_all(owner)` for rollback/quarantine.
 
 use rilu_abi::Status;
-use rilu_murky::{CpuRendezvous, KernelMemory};
+use rilu_murky::{CpuRendezvous, KernelAlloc, KernelMemory};
 use rilu_pristine::journal::{MemoryAccess, PatchKind, TextRendezvous};
 
 use crate::{HostState, with_host};
@@ -32,9 +32,13 @@ pub fn apply(
     description: &[u8],
     is_text: bool,
 ) -> Result<u32, Status> {
-    with_host(|state: &mut HostState| {
-        apply_kernel(
-            state,
+    // Stage + snapshot under the HOST lock, then rendezvous/write
+    // WITHOUT it: the rendezvous waits for APs that may need the lock
+    // to deliver callbacks (guest-proven deadlock when held across
+    // mp_cpus_call during plugin registration). The Committing
+    // record blocks overlapping stages in the window.
+    let (id, snapshot) = with_host(|state: &mut HostState| -> Result<_, Status> {
+        let id = state.journal.stage(
             owner,
             addr,
             kind,
@@ -42,8 +46,57 @@ pub fn apply(
             replacement,
             description,
             is_text,
-        )
-    })
+        )?;
+        let snapshot = state.journal.begin_commit(id)?;
+        Ok((id, snapshot))
+    })?;
+    let outcome = commit_write_unlocked(&snapshot, is_text);
+    match outcome {
+        Ok(()) => {
+            with_host(|state: &mut HostState| state.journal.finish_commit(id))?;
+            Ok(id)
+        }
+        Err(e) => {
+            with_host(|state: &mut HostState| {
+                let _ = state.journal.abort_commit(id);
+            });
+            Err(e)
+        }
+    }
+}
+
+/// Rendezvous + TOCTOU-check + write + verify for a begun commit,
+/// outside the HOST lock (see [`apply`]).
+fn commit_write_unlocked(
+    snapshot: &rilu_pristine::journal::CommitSnapshot<KernelAlloc>,
+    is_text: bool,
+) -> Result<(), Status> {
+    let mem = KernelMemory;
+    let mut guard: Option<alloc::boxed::Box<dyn rilu_pristine::journal::RendezvousGuard + '_>> =
+        None;
+    if is_text {
+        let rz = CpuRendezvous;
+        guard = Some(rz.quiesce()?);
+    }
+    let mut current: alloc::vec::Vec<u8, KernelAlloc> = alloc::vec::Vec::new_in(KernelAlloc);
+    current
+        .try_reserve_exact(snapshot.expected.len())
+        .map_err(|_| Status::NO_MEMORY)?;
+    current.resize(snapshot.expected.len(), 0);
+    mem.read_bytes(snapshot.addr, &mut current)?;
+    if current.as_slice() != snapshot.expected.as_slice() {
+        return Err(Status::MISMATCH);
+    }
+    mem.write_bytes(snapshot.addr, &snapshot.replacement)?;
+    mem.read_bytes(snapshot.addr, &mut current)?;
+    if current.as_slice() != snapshot.replacement.as_slice() {
+        return Err(Status::IO);
+    }
+    if let Some(g) = guard.as_mut() {
+        g.release();
+    }
+    drop(guard);
+    Ok(())
 }
 
 /// Engine core over an explicit state + memory + rendezvous (host-testable
@@ -79,32 +132,6 @@ pub fn apply_in<M: MemoryAccess, R: TextRendezvous>(
         rendezvous.map(|r| -> &dyn TextRendezvous { r }),
     )?;
     Ok(id)
-}
-
-/// Convenience form of [`apply`] against the real kernel memory/rendezvous.
-#[allow(clippy::too_many_arguments)]
-fn apply_kernel(
-    state: &mut HostState,
-    owner: u32,
-    addr: u64,
-    kind: PatchKind,
-    expected: &[u8],
-    replacement: &[u8],
-    description: &[u8],
-    is_text: bool,
-) -> Result<u32, Status> {
-    apply_in(
-        state,
-        owner,
-        addr,
-        kind,
-        expected,
-        replacement,
-        description,
-        is_text,
-        &KernelMemory,
-        Some(&CpuRendezvous),
-    )
 }
 
 /// Revert one patch by id (owner-checked).
@@ -162,16 +189,13 @@ pub fn apply_bytes(
     description: &[u8],
     is_text: bool,
 ) -> Result<u32, Status> {
-    with_host(|state: &mut HostState| {
-        apply_kernel(
-            state,
-            owner,
-            addr,
-            PatchKind::Bytes,
-            expected,
-            replacement,
-            description,
-            is_text,
-        )
-    })
+    apply(
+        owner,
+        addr,
+        PatchKind::Bytes,
+        expected,
+        replacement,
+        description,
+        is_text,
+    )
 }
