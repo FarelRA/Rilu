@@ -433,6 +433,7 @@ fn extract_ar_members(archive: &Path, outdir: &Path) -> Result<(), String> {
     if outdir.exists() {
         std::fs::remove_dir_all(outdir).map_err(|e| format!("clean {}: {e}", outdir.display()))?;
     }
+    std::fs::create_dir_all(outdir).map_err(|e| format!("create {}: {e}", outdir.display()))?;
     let data = std::fs::read(archive).map_err(|e| format!("read {}: {e}", archive.display()))?;
     if !data.starts_with(b"!<arch>\n") {
         return Err(format!("{} is not an ar archive", archive.display()));
