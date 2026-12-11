@@ -117,6 +117,14 @@ grep -qE "PLUGIN-EFI-(OK|BIG)" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "PLUGIN-EFI-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # M5 migration: CryptexFixup APFS text patch applied (rendezvous path).
 grep -qx "CRYPT-PATCHED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# Live post-registration delivery: AppleGraphicsControl loads late
+# (after both registrations); its identifier line must appear after
+# the first PLUGIN-REGISTERED line (polling listener, not snapshot).
+reg_line=$(grep -n "PLUGIN-REGISTERED" "$WORKDIR/serial.log" 2>/dev/null | head -n1 | cut -d: -f1)
+gfx_line=$(grep -n "^com\.apple\.driver\.AppleGraphicsControl$" "$WORKDIR/serial.log" 2>/dev/null | head -n1 | cut -d: -f1)
+if [[ -z "$reg_line" || -z "$gfx_line" || "$gfx_line" -le "$reg_line" ]]; then
+    proof=0
+fi
 # NVRAM write: non-allowlisted set must fail NOT_FOUND (exact) always;
 # the idempotent rewrite needs rilu.nvram=1 (else DISABLED is the proof).
 grep -qx "PLUGIN-NVWRITE-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0

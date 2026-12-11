@@ -109,9 +109,9 @@ patches `_version[0]` (`PLUGIN-PATCHED`), and reverts on user-ready
       example plugin's declared deps `AppleACPIPlatform` / `IOPCIFamily` / `apfs`
       delivered at registration with parsed nonzero `LC_UUID`s; a 2 s `_kmod`
       polling listener then runs post-Phase-B with no duplicate deliveries.
-      Caveat: all three deps were already loaded at registration, so a *live*
-      post-registration load event is host-tested (diff + notify unit tests)
-      but not yet guest-exercised.)
+      Live post-registration delivery also guest-proven: `AppleGraphicsControl`
+      loads after registration and is delivered by the poller (identifier
+      line after `PLUGIN-REGISTERED`, harness-asserted).)
 - [ ] `kmod_stop` returns failure while a patch is live; success after revert.
       (Host-tested only; no guest unload proof yet.)
 - [x] No `unsafe` outside `murky` (CI proof).
