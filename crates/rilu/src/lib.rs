@@ -733,7 +733,7 @@ unsafe extern "C" fn hooks_remove(token: u32, hook: u32) -> Status {
 /// excluding NUL, or a negative `Status` value on failure.
 unsafe extern "C" fn hooks_vnode_path(vp: usize, buf: *mut u8, len: u32) -> i64 {
     if buf.is_null() || len == 0 {
-        return -i64::from(Status::INVALID_ARGUMENT.0);
+        return i64::from(Status::INVALID_ARGUMENT.0).wrapping_neg();
     }
     let cap = usize::try_from(len).unwrap_or(0);
     // SAFETY: caller (plugin-sys shim) guarantees a writable buffer of
@@ -741,7 +741,7 @@ unsafe extern "C" fn hooks_vnode_path(vp: usize, buf: *mut u8, len: u32) -> i64 
     let slice = unsafe { core::slice::from_raw_parts_mut(buf, cap) };
     match rilu_murky::vnode_path(vp, slice) {
         Ok(n) => i64::try_from(n).unwrap_or(-1),
-        Err(e) => -i64::from(e.0),
+        Err(e) => i64::from(e.0).wrapping_neg(),
     }
 }
 
