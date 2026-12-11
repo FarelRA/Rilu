@@ -378,6 +378,8 @@ fn hp_log(tag: &[u8], n: usize) {
 /// argument (`nx_p`) arrives as the third stack slot (stub pushes
 /// the caller's `[rsp+8]`).
 #[allow(clippy::too_many_arguments)] // mirrors target signature + shim args
+#[allow(unreachable_code)] // HP diag direct-call bisect above the full shim body
+#[allow(unused_variables)] // diag bisect returns before user_arg use
 extern "C" fn shim_cs_validate_page(
     orig: usize,
     slot: usize,
@@ -423,6 +425,16 @@ extern "C" fn shim_cs_validate_page(
         unsafe { orig_target(vp, pager, offset, data, validated, tainted, nx) };
         return;
     }
+    // DIAG BISECT: trampoline + 7-arg forwarding only, no path/callback.
+    if diag_n <= 3000 {
+        hp_log(b"HP-DIRECT ", diag_n);
+    }
+    // SAFETY: per trampoline contract above.
+    unsafe { orig_target(vp, pager, offset, data, validated, tainted, nx) };
+    if diag_n <= 3000 {
+        hp_log(b"HP-DIRECTDONE ", diag_n);
+    }
+    return;
     if !HOOKPAGE_FIRED.swap(true, core::sync::atomic::Ordering::AcqRel) {
         rilu_murky::serial_write(b"HOOKPAGE-FIRED\n");
     }
