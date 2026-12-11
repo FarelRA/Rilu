@@ -1224,7 +1224,7 @@ const SLOT_OSNUMBER_VALUE64: usize = 0x150;
 /// `OSString::getLength() const -> UInt32` (slot 36; disp `0x130` by
 /// declaration-order distance from measured `isEqualTo(const char*)`
 /// slot 41 at disp `0x158`, Lilu `kern_mach.cpp` `CFBundleIdentifier`
-/// site: dict getObject -> OSString cast -> `call [rcx+0x158]`).
+/// site: dict `getObject` -> `OSString` cast -> `call [rcx+0x158]`).
 #[cfg(not(feature = "host-mock"))]
 const SLOT_OSSTRING_GET_LENGTH: usize = 0x130;
 /// `OSString::getCStringNoCopy() const -> const char*` (slot 39; disp
