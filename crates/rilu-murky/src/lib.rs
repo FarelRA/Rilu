@@ -802,8 +802,8 @@ pub fn exec_mem_spike() -> Result<u32, rilu_abi::Status> {
         unsafe {
             core::ptr::copy_nonoverlapping([0xB8u8, 42, 0, 0, 0, 0xC3].as_ptr(), page.as_ptr(), 6);
         }
-        if let Err(e) = protect_exec_page(page.cast(), 1 | 4) {
-            free_exec_page(page.cast());
+        if let Err(e) = protect_exec_page(page.as_ptr(), 1 | 4) {
+            free_exec_page(page.as_ptr());
             return Err(e);
         }
         let f: unsafe extern "C" fn() -> u32 =
@@ -811,7 +811,7 @@ pub fn exec_mem_spike() -> Result<u32, rilu_abi::Status> {
             unsafe { core::mem::transmute::<*mut u8, unsafe extern "C" fn() -> u32>(page.as_ptr()) };
         // SAFETY: stub is self-contained (no args, no memory access).
         let val = unsafe { f() };
-        free_exec_page(page.cast());
+        free_exec_page(page.as_ptr());
         if val == 42 { Ok(val) } else { Err(Status::IO) }
     }
     #[cfg(all(not(feature = "host-mock"), not(target_arch = "x86_64")))]
@@ -879,6 +879,12 @@ pub fn free_exec_page(addr: *mut u8) {
         // SAFETY: per contract above.
         unsafe { vm_deallocate(map, addr as u64, 4096) };
     }
+}
+
+/// Host-mock/non-`x86_64` exec page free: no-op (allocation always fails there).
+#[cfg(any(feature = "host-mock", not(target_arch = "x86_64")))]
+pub fn free_exec_page(addr: *mut u8) {
+    let _ = addr;
 }
 
 /// Host-mock exec page allocation: always `UNSUPPORTED` (no kernel VM).

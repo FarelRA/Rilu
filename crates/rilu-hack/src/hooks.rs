@@ -42,11 +42,11 @@ pub struct HookRecord {
     pub enabled: bool,
 }
 
-fn find_hook_mut<'a>(
-    state: &'a mut HostState,
+fn find_hook_mut(
+    state: &mut HostState,
     token: u32,
     handle: u32,
-) -> Result<&'a mut HookRecord, Status> {
+) -> Result<&mut HookRecord, Status> {
     state
         .hooks
         .iter_mut()
@@ -203,7 +203,7 @@ pub fn remove(token: u32, handle: u32) -> Result<(), Status> {
             .ok_or(Status::NOT_FOUND)?;
         Ok(state.hooks.remove(pos).page_addr)
     })?;
-    rilu_murky::free_exec_page(page_addr as *mut u8);
+    rilu_murky::free_exec_page(core::ptr::with_exposed_provenance_mut(page_addr));
     Ok(())
 }
 
@@ -229,7 +229,7 @@ pub fn remove_all_for(token: u32) {
         pages
     });
     for page in &pages {
-        rilu_murky::free_exec_page(*page as *mut u8);
+        rilu_murky::free_exec_page(core::ptr::with_exposed_provenance_mut(*page));
     }
 }
 
