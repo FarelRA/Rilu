@@ -60,12 +60,10 @@ impl Plugin for CryptexFixup {
         if kext.identifier() != "com.apple.filesystems.apfs" || self.patched {
             return Ok(());
         }
-        ctx.log_info("CRYPT-RESOLVE");
         let Ok(sym) = ctx.symbol_in_kext(kext.id(), &["_authenticate_root_hash"]) else {
             ctx.log_info("CRYPT-SKIP");
             return Ok(());
         };
-        ctx.log_info("CRYPT-RESOLVED");
         let mut entry = [0u8; 15];
         if ctx.read(sym, 0, &mut entry).is_err() {
             ctx.log_info("CRYPT-FAIL-READ");
@@ -75,7 +73,6 @@ impl Plugin for CryptexFixup {
         // Entry instruction boundaries vary per build: try increasing
         // lengths (ret at byte 3 makes the tail unreachable) until the
         // host accepts. Validation failures stage nothing.
-        ctx.log_info("CRYPT-READOK");
         let mut last_status = Status::INVALID_ARGUMENT;
         for len in 3..=15usize {
             let Some(expected) = entry.get(..len) else {
@@ -88,7 +85,6 @@ impl Plugin for CryptexFixup {
             let Some(replacement) = replacement.get(..len) else {
                 break;
             };
-            ctx.log_info("CRYPT-TRY");
             match ctx.patch(
                 Patch::bytes(sym, 0, expected, replacement)
                     .in_kext(kext.id())
