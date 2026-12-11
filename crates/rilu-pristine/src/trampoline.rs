@@ -198,6 +198,11 @@ fn is_rip_relative(dec: hde64::Decoded) -> bool {
 
 #[cfg(test)]
 mod tests {
+    // Test-only assertions may index/panic on checked fixtures.
+    #![allow(clippy::indexing_slicing)]
+    #![allow(clippy::arithmetic_side_effects)]
+    #![allow(clippy::as_conversions)]
+    #![allow(clippy::panic)]
     use super::*;
 
     #[test]
