@@ -203,10 +203,10 @@ impl Example {
     fn nvram_write_probe(ctx: &mut Context<'_>) {
         // Diag (temporary): raw boot_arg forms reaching the guest.
         {
-            let mut b = [0u8; 16];
-            match ctx.boot_arg("rilu.nvram", &mut b) {
+            let mut bbuf = [0u8; 16];
+            match ctx.boot_arg("rilu.nvram", &mut bbuf) {
                 Ok(n) => {
-                    let first = b.first().copied().unwrap_or(0);
+                    let first = bbuf.first().copied().unwrap_or(0);
                     if first == 1 && n >= 8 {
                         ctx.log_info("PLUGIN-NVB-NUM1");
                     } else if first == b'1' {
@@ -219,15 +219,25 @@ impl Example {
                 }
                 Err(_) => ctx.log_info("PLUGIN-NVB-ABSENT"),
             }
-            let mut d = [0u8; 16];
-            match ctx.boot_arg("rilunvram", &mut d) {
+            let mut dbuf = [0u8; 16];
+            match ctx.boot_arg("rilunvram", &mut dbuf) {
                 Ok(_) => ctx.log_info("PLUGIN-NVB-DOTLESS"),
                 Err(_) => ctx.log_info("PLUGIN-NVB-DOTLESS-ABSENT"),
             }
-            let mut k = [0u8; 16];
-            match ctx.boot_arg("keepsyms", &mut k) {
+            let mut gbuf = [0u8; 16];
+            match ctx.boot_arg("debug", &mut gbuf) {
+                Ok(_) => ctx.log_info("PLUGIN-NVB-DEBUG"),
+                Err(_) => ctx.log_info("PLUGIN-NVB-DEBUG-ABSENT"),
+            }
+            let mut zbuf = [0u8; 16];
+            match ctx.boot_arg("zztest", &mut zbuf) {
+                Ok(_) => ctx.log_info("PLUGIN-NVB-ZZ"),
+                Err(_) => ctx.log_info("PLUGIN-NVB-ZZ-ABSENT"),
+            }
+            let mut kbuf = [0u8; 16];
+            match ctx.boot_arg("keepsyms", &mut kbuf) {
                 Ok(n) => {
-                    let first = k.first().copied().unwrap_or(0);
+                    let first = kbuf.first().copied().unwrap_or(0);
                     if first == 1 && n >= 8 {
                         ctx.log_info("PLUGIN-NVB-KEEPNUM1");
                     } else if first == b'1' {
