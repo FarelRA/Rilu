@@ -459,6 +459,8 @@ fn resolve_path_memoized(vp: usize, pager: usize, buf: &mut [u8]) -> usize {
 /// path beyond the memoized resolution (see memo notes above);
 /// serial markers fire once per boot.
 #[allow(clippy::too_many_arguments)] // mirrors target signature + shim args
+#[allow(unused_variables)] // diag7 early return
+#[allow(unreachable_code)] // diag7
 extern "C" fn shim_cs_validate_page(
     orig: usize,
     slot: usize,
@@ -513,6 +515,21 @@ extern "C" fn shim_cs_validate_page(
     // (cs_validate_page contract; RestrictEvents mutates the same
     // range via findAndReplace). The slice is handed to the author
     // callback, which may call orig (same pointer) and edit bytes.
+    // DIAG7: preset outs + return (no callback/orig/slice).
+    if !validated.is_null() {
+        // SAFETY: diag preset of the target's own out-param.
+        unsafe { *validated = 15 };
+    }
+    if !tainted.is_null() {
+        // SAFETY: diag preset of the target's own out-param.
+        unsafe { *tainted = 0 };
+    }
+    if !nx.is_null() {
+        // SAFETY: diag preset of the target's own out-param.
+        unsafe { *nx = 0 };
+    }
+    return;
+    // SAFETY: per page contract above (unreachable in diag7).
     let page: &mut [u8] = unsafe { core::slice::from_raw_parts_mut(data, CS_PAGE_SIZE) };
     let orig_fn = move |d: &mut [u8], v: *mut i32, t: *mut i32, n: *mut i32| {
         // SAFETY: per trampoline contract above; d is the page slice
