@@ -148,7 +148,10 @@ pub fn enable(token: u32, handle: u32) -> Result<(), Status> {
     KernelMemory.read_bytes(target_addr, expected)?;
     rilu_murky::serial_write(b"HK-READOK\n");
     let (jump, jump_len) =
-        rilu_pristine::trampoline::encode_entry_jump(target_addr, detour_addr, copy_len)?;
+        match rilu_pristine::trampoline::encode_entry_jump(target_addr, detour_addr, copy_len) {
+            Ok(v) => v,
+            Err(_) => rilu_pristine::trampoline::encode_entry_jump_abs(detour_addr, copy_len)?,
+        };
     let replacement = jump.get(..jump_len).ok_or(Status::INVALID_ARGUMENT)?;
     rilu_murky::serial_write(b"HK-ENCODED\n");
     let patch_id = patch::apply(
