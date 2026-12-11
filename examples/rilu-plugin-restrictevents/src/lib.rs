@@ -134,12 +134,17 @@ static CPU_REPL: [AtomicU8; CPU_REPL_CAP] = [const { AtomicU8::new(0) }; CPU_REP
 static CPU_REPL_LEN: AtomicUsize = AtomicUsize::new(0);
 
 /// Snapshot the live configuration statics.
-#[allow(dead_code)] // diag10
 fn snapshot_config() -> RevConfig {
+    // Fault-context cheap path: the 49-cell brand copy runs only
+    // when a CPU replacement is actually configured (the common
+    // case is disabled, len == 0).
+    let cpu_repl_len = CPU_REPL_LEN.load(Ordering::Acquire).min(CPU_REPL_CAP);
     let mut cpu_repl = [0u8; CPU_REPL_CAP];
-    for (i, cell) in CPU_REPL.iter().enumerate() {
-        if let Some(slot) = cpu_repl.get_mut(i) {
-            *slot = cell.load(Ordering::Acquire);
+    if cpu_repl_len > 0 {
+        for (i, cell) in CPU_REPL.iter().take(cpu_repl_len).enumerate() {
+            if let Some(slot) = cpu_repl.get_mut(i) {
+                *slot = cell.load(Ordering::Acquire);
+            }
         }
     }
     RevConfig {
@@ -149,7 +154,7 @@ fn snapshot_config() -> RevConfig {
         model_idx: MODEL_IDX.load(Ordering::Acquire),
         cpu_find: CPU_FIND_DEFAULT,
         cpu_repl,
-        cpu_repl_len: CPU_REPL_LEN.load(Ordering::Acquire).min(CPU_REPL_CAP),
+        cpu_repl_len,
     }
 }
 
@@ -292,8 +297,9 @@ fn cs_page_cb(
     tainted: *mut i32,
     nx: *mut i32,
 ) -> u32 {
-    let _ = (orig, path, data, validated, tainted, nx);
-    0 // DIAG10 immediate return
+    orig(data, validated, tainted, nx);
+    let cfg = snapshot_config();
+    perform_replacements(path, data, &cfg)
 }
 
 /// `RestrictEvents` plugin state.
