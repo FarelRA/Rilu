@@ -112,6 +112,14 @@ grep -qx "PLUGIN-NVRAM-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # EFI runtime: BootOrder hit (OK/BIG) + missing-var NOT_FOUND (exact).
 grep -qE "PLUGIN-EFI-(OK|BIG)" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "PLUGIN-EFI-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# NVRAM write: non-allowlisted set must fail NOT_FOUND (exact) always;
+# the idempotent rewrite needs rilu.nvram=1 (else DISABLED is the proof).
+grep -qx "PLUGIN-NVWRITE-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+if [[ "${RILU_BOOTARGS_EXTRA:-}" == *"rilu.nvram=1"* ]]; then
+    grep -qx "PLUGIN-NVWRITE-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+else
+    grep -qx "PLUGIN-NVWRITE-DISABLED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+fi
 if [[ -z "$result" && "$proof" == "1" ]]; then
     result="serial"
 elif [[ -z "$result" ]] && grep -q "RILU-START" "$WORKDIR/serial.log" 2>/dev/null; then

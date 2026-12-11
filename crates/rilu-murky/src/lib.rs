@@ -1189,6 +1189,12 @@ const SLOT_OSDATA_GET_BYTES: usize = 0x178;
 /// `fromPath` entry at function cleanup).
 #[cfg(not(feature = "host-mock"))]
 const SLOT_RELEASE: usize = 0x28;
+/// `IORegistryEntry::setProperty(const char*, OSObject*) -> bool`
+/// (slot 75; disp `0x268` verified at golden-Lilu call sites showing
+/// the `setProperty(key, obj); obj->release()` pattern, and by
+/// declaration-order distance from the anchored `getProperty` slot 85).
+#[cfg(not(feature = "host-mock"))]
+const SLOT_SET_PROPERTY: usize = 0x268;
 
 /// Read the function pointer at `obj`'s vtable + `disp` and call it as
 /// `fn(this, arg) -> usize`-shaped signatures via transmute at the
@@ -1611,9 +1617,9 @@ fn murky_efi_variable(
 /// `OSData` properties of that entry, read through the same measured
 /// vtable machinery as the device backend. Falls back to `/chosen`
 /// (guest evidence: `OpenCore` preloads variables there while
-/// `/options` is unpopulated at Phase B). Writes remain
-/// `UNSUPPORTED` until the `setProperty` slot is measured in the
-/// golden binary (policy gate `rilu.nvram=1` already enforced above).
+/// `/options` is unpopulated at Phase B). Writes use the measured
+/// `setProperty` slot (disp `0x268`); the policy gate
+/// (`rilu.nvram=1` + allowlist) is enforced in `rilu-hack` above.
 #[derive(Debug, Clone, Copy)]
 pub struct MurkyNvramBackend;
 
@@ -1644,9 +1650,69 @@ impl rilu_pristine::services::NvramBackend for MurkyNvramBackend {
             }
         }
     }
-    fn set(&self, _name: &str, _value: &[u8]) -> Result<(), rilu_abi::Status> {
-        Err(rilu_abi::Status::UNSUPPORTED)
+    fn set(&self, name: &str, value: &[u8]) -> Result<(), rilu_abi::Status> {
+        #[cfg(feature = "host-mock")]
+        {
+            let _ = (name, value);
+            Err(rilu_abi::Status::UNSUPPORTED)
+        }
+        #[cfg(not(feature = "host-mock"))]
+        {
+            murky_nvram_set(name, value)
+        }
     }
+}
+
+/// Inner NVRAM write: `OSData::withBytes(value)` →
+/// `entry->setProperty(name, data)` on `/options` (fallback
+/// `/chosen`), the Lilu `NVStorage::write` shape. Thread context.
+#[cfg(not(feature = "host-mock"))]
+fn murky_nvram_set(name: &str, value: &[u8]) -> Result<(), rilu_abi::Status> {
+    use rilu_abi::Status;
+    // SAFETY: probe bytes are stack/key storage for the calls below;
+    // plane global read per device-backend contract.
+    let dt_plane = unsafe { core::ptr::read(core::ptr::addr_of!(gIODTPlane)) };
+    if dt_plane.is_null() {
+        return Err(Status::UNSUPPORTED);
+    }
+    let mut entry = murky_plane_lookup(b"/options\0", dt_plane);
+    if entry.is_null() {
+        entry = murky_plane_lookup(b"/chosen\0", dt_plane);
+    }
+    if entry.is_null() {
+        return Err(Status::NOT_FOUND);
+    }
+    let mut ckey = [0u8; 257];
+    let kb = name.as_bytes();
+    if kb.len() > 256 || kb.contains(&0) {
+        murky_release(entry);
+        return Err(Status::INVALID_ARGUMENT);
+    }
+    if let Some(dst) = ckey.get_mut(..kb.len()) {
+        dst.copy_from_slice(kb);
+    }
+    let len_u32 = u32::try_from(value.len()).map_err(|_| Status::INVALID_ARGUMENT)?;
+    // SAFETY: withBytes copies `value` (live for the call); returns a
+    // retained OSData (released below on every path).
+    let data = unsafe { cpp::osdata_with_bytes(value.as_ptr().cast::<c_void>(), len_u32) };
+    if data.is_null() {
+        murky_release(entry);
+        return Err(Status::IO);
+    }
+    let set_prop: unsafe extern "C" fn(*mut c_void, *const i8, *mut c_void) -> bool =
+        // SAFETY: slot 0x268 measured as setProperty(const char*, OSObject*).
+        unsafe {
+            core::mem::transmute::<
+                u64,
+                unsafe extern "C" fn(*mut c_void, *const i8, *mut c_void) -> bool,
+            >(vcall_at(entry, SLOT_SET_PROPERTY))
+        };
+    // SAFETY: entry retained from fromPath; ckey NUL-terminated stack
+    // storage; data is a live retained OSData for the call.
+    let ok = unsafe { set_prop(entry, ckey.as_ptr().cast::<i8>(), data) };
+    murky_release(data);
+    murky_release(entry);
+    if ok { Ok(()) } else { Err(Status::IO) }
 }
 
 /// File backend over the vnode KPI (Lilu `kern_file.cpp` pattern).
