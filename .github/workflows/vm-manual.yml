@@ -38,6 +38,12 @@ on:
         default: "inject"
         type: choice
         options: [inject, keep-lilu, config-only, disabled]
+      macos:
+        description: "macOS recovery version for the VM matrix (board + Darwin MinKernel derived)"
+        required: false
+        default: "26"
+        type: choice
+        options: ["26", "15", "14", "13", "12"]
 
 permissions:
   contents: read
@@ -49,6 +55,8 @@ env:
 jobs:
   build:
     runs-on: ${{ vars.KEXT_RUNNER || 'macos-26-intel' }}
+    outputs:
+      minkernel: ${{ steps.target.outputs.minkernel }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -61,18 +69,31 @@ jobs:
       - name: Week key for recovery ISO cache
         id: week
         run: echo "week=$(date -u +%Y-W%V)" >> "$GITHUB_OUTPUT"
-      - name: Restore cached Tahoe recovery ISO
+      - name: Map macOS version to board + Darwin (VM matrix)
+        id: target
+        run: |
+          case "${{ inputs.macos }}" in
+            26) echo "board=Mac-CFF7D910A743CAAF" >> "$GITHUB_OUTPUT"; echo "os=latest" >> "$GITHUB_OUTPUT"; echo "minkernel=25.0.0" >> "$GITHUB_OUTPUT" ;;
+            15) echo "board=Mac-0CFF9C7C2B63DF8D" >> "$GITHUB_OUTPUT"; echo "os=15" >> "$GITHUB_OUTPUT"; echo "minkernel=24.0.0" >> "$GITHUB_OUTPUT" ;;
+            14) echo "board=Mac-827FAC58A8FDFA22" >> "$GITHUB_OUTPUT"; echo "os=14" >> "$GITHUB_OUTPUT"; echo "minkernel=23.0.0" >> "$GITHUB_OUTPUT" ;;
+            13) echo "board=Mac-B4831CEBD52A0C4C" >> "$GITHUB_OUTPUT"; echo "os=13" >> "$GITHUB_OUTPUT"; echo "minkernel=22.0.0" >> "$GITHUB_OUTPUT" ;;
+            12) echo "board=Mac-9F18E312C5C2BF0B" >> "$GITHUB_OUTPUT"; echo "os=12" >> "$GITHUB_OUTPUT"; echo "minkernel=21.0.0" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::unsupported macos input"; exit 1 ;;
+          esac
+      - name: Restore cached recovery ISO
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: dist/Tahoe_Recovery.iso
-          key: tahoe-recovery-${{ steps.week.outputs.week }}-macpro71
+          key: recovery-${{ steps.week.outputs.week }}-macos${{ inputs.macos }}-${{ steps.target.outputs.board }}
       - name: Build Rilu.kext
         run: cargo +1.100.1 run -p xtask -- build-kext
       - name: Build example plugin kext
         run: cargo +1.100.1 run -p xtask -- plugin build
-      - name: Build Tahoe recovery ISO (skipped on cache hit)
+      - name: Build recovery ISO (skipped on cache hit)
         env:
           OUT: ${{ github.workspace }}/dist/Tahoe_Recovery.iso
+          BOARD_ID: ${{ steps.target.outputs.board }}
+          OS_VERSION: ${{ steps.target.outputs.os }}
         run: bash tests/vm/build-recovery-iso.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -138,6 +159,7 @@ jobs:
       - name: Inject Rilu.kext into OpenCore BOOT.img
         env:
           RILU_BOOTARGS_EXTRA: ${{ inputs.bootargs_extra }}
+          RILU_MIN_KERNEL: ${{ needs.build.outputs.minkernel }}
         run: |
           chmod +x tests/vm/inject.sh tests/vm/manual-test.sh
           # upload-artifact strips the .kext dir itself; bundle root is

@@ -8,10 +8,12 @@
 # Output: $OUT (default ./Tahoe_Recovery.iso) + .sha256 sidecar.
 #
 # Env: OUT, BOARD_ID (default Mac-CFF7D910A743CAAF = MacPro7,1 class,
-# the reference board LongQT uses for Tahoe), WORKDIR.
+# the reference board LongQT uses for Tahoe), OS_VERSION (macrecovery
+# -os argument, default "latest"), WORKDIR.
 set -euo pipefail
 
 BOARD_ID="${BOARD_ID:-Mac-CFF7D910A743CAAF}"
+OS_VERSION="${OS_VERSION:-latest}"
 OUT="${OUT:-./Tahoe_Recovery.iso}"
 WORKDIR="${WORKDIR:-$(mktemp -d)}"
 OCPKG_REF="${OCPKG_REF:-1.0.8}"
@@ -34,10 +36,10 @@ if [[ ! -f macrecovery.py ]]; then
         "https://raw.githubusercontent.com/acidanthera/OpenCorePkg/${OCPKG_REF}/Utilities/macrecovery/boards.json"
 fi
 
-echo "build-recovery-iso: downloading Tahoe recovery for board $BOARD_ID (Apple CDN)..."
+echo "build-recovery-iso: downloading recovery (OS $OS_VERSION) for board $BOARD_ID (Apple CDN)..."
 # `script` allocates a tty some macrecovery versions probe for; harmless here.
 script -q /dev/null python3 macrecovery.py \
-    -b "$BOARD_ID" -m 00000000000000000 -os latest download
+    -b "$BOARD_ID" -m 00000000000000000 -os "$OS_VERSION" download
 
 DMG="com.apple.recovery.boot/BaseSystem.dmg"
 [[ -f "$DMG" ]] || { echo "build-recovery-iso: $DMG missing after download" >&2; exit 1; }
