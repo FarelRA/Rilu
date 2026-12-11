@@ -412,7 +412,9 @@ extern "C" fn shim_cs_validate_page(
             unsafe extern "C" fn(usize, usize, u64, *mut u8, *mut i32, *mut i32, *mut i32),
         >(orig)
     };
-    let diag_n = HOOKPAGE_DIAG_COUNT.fetch_add(1, core::sync::atomic::Ordering::AcqRel) + 1;
+    let diag_n = HOOKPAGE_DIAG_COUNT
+        .fetch_add(1, core::sync::atomic::Ordering::AcqRel)
+        .saturating_add(1);
     if diag_n <= 3000 {
         hp_log(b"HP-IN ", diag_n);
     }
