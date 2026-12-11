@@ -303,9 +303,17 @@ Real plugins, typed hooks, and a stable ABI line.
       return-0 patch, guest-proven `CRYPT-PATCHED` via the text-patch
       path). Userspace half deferred to the ABI 1.1 user patcher (M3b);
       AVX2 early-out has no SDK v1 CPU-feature API (documented deltas).
-- [ ] ABI 1.1 groundwork first (user-patch tables, `on_process_exec`, compatibility tests),
-      then the typed hook API for a curated set of kernel functions (design + ADR).
-      Order matters: hooks land on a proven minor-bump path, not the other way round.
+      Second migration (kernel half): RestrictEvents
+      (`examples/rilu-plugin-restrictevents`, typed `cs_validate_page`
+      hook with path-gated find/replace; ABI 1.3 `vnode_path` helper;
+      guest markers `REV-ARMED`/`HOOKPAGE-FIRED`/`REV-SELFTEST-OK`).
+      The kauth exec policy, NVRAM fallbacks, CPUID brand derivation,
+      and asset/sbvmm/f16c routing remain unported (documented deltas);
+      the graphics/audio slot is still open.
+- [x] Typed hook API for a curated set of kernel functions (ADR-0014):
+      exec-memory spike, curated registry, and ABI 1.2 `HookApiV1` all
+      guest-proven (see ADR-0014 statuses). ABI 1.1 user-patcher
+      groundwork remains.
 - [ ] Plugin registry/listing (static, not a service).
 - [x] Migration tooling: a `rilu-host migrate-lilu` report that maps symbols/kexts.
 - [ ] ABI 1.2 additions: device properties, user patch rollback, observability.

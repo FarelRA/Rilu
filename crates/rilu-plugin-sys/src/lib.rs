@@ -337,14 +337,14 @@ static HOOKPAGE_FIRED: core::sync::atomic::AtomicBool = core::sync::atomic::Atom
 static HOOKPAGE_EDITED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// Page size assumed for `cs_validate_page` data (`PAGE_SIZE` on
-/// x86_64 XNU is 4096; RestrictEvents uses the same constant).
+/// `x86_64` XNU is 4096; `RestrictEvents` uses the same constant).
 const CS_PAGE_SIZE: usize = 4096;
 
 /// Detour shim for `cs_validate_page` (hook id 1, BigSur+): builds
 /// the safe author view — vnode path via the host `vnode_path`
 /// helper (ABI 1.3), the validated page as `&mut [u8]`, and a
 /// call-original closure — then invokes the registered callback.
-/// Invoked from the murky detour stub with SysV args shifted by the
+/// Invoked from the murky detour stub with `SysV` args shifted by the
 /// two leading shim args (orig trampoline, slot); the target's 7th
 /// argument (`nx_p`) arrives as the third stack slot (stub pushes
 /// the caller's `[rsp+8]`).

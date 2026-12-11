@@ -117,6 +117,8 @@ jobs:
         run: cargo +1.100.1 run -p xtask -- plugin build
       - name: Build CryptexFixup migration plugin kext (M5)
         run: cargo +1.100.1 run -p xtask -- plugin build --path examples/rilu-plugin-cryptexfixup-kext --name CryptexFixup
+      - name: Build RestrictEvents migration plugin kext (M5)
+        run: cargo +1.100.1 run -p xtask -- plugin build --path examples/rilu-plugin-restrictevents-kext --name RestrictEvents
       - name: Build recovery ISO (skipped on cache hit)
         env:
           OUT: ${{ github.workspace }}/dist/Tahoe_Recovery.iso
@@ -135,6 +137,10 @@ jobs:
         with:
           name: CryptexFixup-kext-${{ github.sha }}
           path: dist/CryptexFixup.kext
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: RestrictEvents-kext-${{ github.sha }}
+          path: dist/RestrictEvents.kext
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Tahoe-recovery-iso
@@ -190,6 +196,10 @@ jobs:
           path: ${{ runner.temp }}/cryptex
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          name: RestrictEvents-kext-${{ github.sha }}
+          path: ${{ runner.temp }}/rev
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
           name: Tahoe-recovery-iso
           path: ${{ runner.temp }}/recovery
       - name: Inject Rilu.kext into OpenCore BOOT.img
@@ -211,9 +221,17 @@ jobs:
           if [ -n "$CRYPT_BIN" ]; then
             CRYPT_DIR=$(dirname "$(dirname "$(dirname "$CRYPT_BIN")")")
           fi
+          REV_BIN=$(find "${{ runner.temp }}/rev" -path '*/Contents/MacOS/RestrictEvents' -type f | head -n1)
+          REV_DIR=""
+          if [ -n "$REV_BIN" ]; then
+            REV_DIR=$(dirname "$(dirname "$(dirname "$REV_BIN")")")
+          fi
           EXTRA_DIRS="$EXAMPLE_DIR"
           if [ -n "$CRYPT_DIR" ]; then
             EXTRA_DIRS="$EXTRA_DIRS,$CRYPT_DIR"
+          fi
+          if [ -n "$REV_DIR" ]; then
+            EXTRA_DIRS="$EXTRA_DIRS,$REV_DIR"
           fi
           test -n "$BIN" || { echo "Rilu executable not found in downloaded artifact:"; find "${{ runner.temp }}/kext" | head -n 30; exit 1; }
           KEXT=$(dirname "$(dirname "$(dirname "$BIN")")")
