@@ -340,6 +340,35 @@ static HOOKPAGE_EDITED: core::sync::atomic::AtomicBool = core::sync::atomic::Ato
 /// `x86_64` XNU is 4096; `RestrictEvents` uses the same constant).
 const CS_PAGE_SIZE: usize = 4096;
 
+/// Diag: page-shim invocation counter (stage markers localize faults).
+static HOOKPAGE_DIAG_COUNT: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(0);
+
+/// Write `tag` + decimal `n` + newline to serial (diag only).
+fn hp_log(tag: &[u8], n: usize) {
+    rilu_murky::serial_write(tag);
+    let mut digits = [0u8; 20];
+    let mut v = n;
+    let mut i = digits.len();
+    if v == 0 {
+        rilu_murky::serial_write(b"0\n");
+        return;
+    }
+    while v > 0 {
+        let Some(prev) = i.checked_sub(1) else { break };
+        i = prev;
+        let digit = u8::try_from(v % 10).unwrap_or(0);
+        if let Some(slot) = digits.get_mut(i) {
+            *slot = b'0'.saturating_add(digit);
+        }
+        v /= 10;
+    }
+    if let Some(slice) = digits.get(i..) {
+        rilu_murky::serial_write(slice);
+    }
+    rilu_murky::serial_write(b"\n");
+}
+
 /// Detour shim for `cs_validate_page` (hook id 1, BigSur+): builds
 /// the safe author view — vnode path via the host `vnode_path`
 /// helper (ABI 1.3), the validated page as `&mut [u8]`, and a
@@ -383,6 +412,12 @@ extern "C" fn shim_cs_validate_page(
             unsafe extern "C" fn(usize, usize, u64, *mut u8, *mut i32, *mut i32, *mut i32),
         >(orig)
     };
+    let diag_n = HOOKPAGE_DIAG_COUNT
+        .fetch_add(1, core::sync::atomic::Ordering::AcqRel)
+        .saturating_add(1);
+    if diag_n <= 3000 {
+        hp_log(b"HP-IN ", diag_n);
+    }
     if cb_addr == 0 || data.is_null() {
         // SAFETY: per trampoline contract above.
         unsafe { orig_target(vp, pager, offset, data, validated, tainted, nx) };
@@ -398,6 +433,14 @@ extern "C" fn shim_cs_validate_page(
     let mut path_buf = [0u8; 1024];
     let path_len = resolve_vnode_path(vp, &mut path_buf);
     let path = core::str::from_utf8(path_buf.get(..path_len).unwrap_or(&[])).unwrap_or("");
+    if diag_n <= 3000 {
+        hp_log(b"HP-PATHOK ", diag_n);
+        if !path.is_empty() {
+            rilu_murky::serial_write(b"HP-PATH ");
+            rilu_murky::serial_write(path.as_bytes());
+            rilu_murky::serial_write(b"\n");
+        }
+    }
     // SAFETY: `data` is the kernel-validated page pointer with
     // PAGE_SIZE bytes mapped for the duration of the target call
     // (cs_validate_page contract; RestrictEvents mutates the same
@@ -405,9 +448,15 @@ extern "C" fn shim_cs_validate_page(
     // callback, which may call orig (same pointer) and edit bytes.
     let page: &mut [u8] = unsafe { core::slice::from_raw_parts_mut(data, CS_PAGE_SIZE) };
     let orig_fn = move |d: &mut [u8], v: *mut i32, t: *mut i32, n: *mut i32| {
+        if diag_n <= 3000 {
+            hp_log(b"HP-ORIGIN ", diag_n);
+        }
         // SAFETY: per trampoline contract above; d is the page slice
         // the shim built from the target's own data pointer.
         unsafe { orig_target(vp, pager, offset, d.as_mut_ptr(), v, t, n) };
+        if diag_n <= 3000 {
+            hp_log(b"HP-ORIGDONE ", diag_n);
+        }
     };
     let cb: rilu_plugin::CsValidatePageCallback =
         // SAFETY: cb_addr came from a CsValidatePageCallback fn
@@ -415,7 +464,13 @@ extern "C" fn shim_cs_validate_page(
         unsafe {
             core::mem::transmute::<usize, rilu_plugin::CsValidatePageCallback>(cb_addr)
         };
+    if diag_n <= 3000 {
+        hp_log(b"HP-CB ", diag_n);
+    }
     let edits = cb(user_arg, &orig_fn, path, page, validated, tainted, nx);
+    if diag_n <= 3000 {
+        hp_log(b"HP-DONE ", diag_n);
+    }
     if edits > 0 && !HOOKPAGE_EDITED.swap(true, core::sync::atomic::Ordering::AcqRel) {
         rilu_murky::serial_write(b"HOOKPAGE-PATCHED\n");
     }
