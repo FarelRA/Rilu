@@ -415,6 +415,7 @@ fn hp_log_args(a1: usize, a2: usize, a3: usize, a4: usize, a5: usize, a6: usize,
 /// argument (`nx_p`) arrives as the third stack slot (stub pushes
 /// the caller's `[rsp+8]`).
 #[allow(clippy::too_many_arguments)] // mirrors target signature + shim args
+#[allow(clippy::too_many_lines)] // diag-instrumented
 #[allow(unreachable_code)] // HP diag direct-call bisect above the full shim body
 #[allow(unused_variables)] // diag bisect returns before user_arg use
 extern "C" fn shim_cs_validate_page(
@@ -479,6 +480,32 @@ extern "C" fn shim_cs_validate_page(
     }
     // SAFETY: per trampoline contract above.
     unsafe { orig_target(vp, pager, offset, data, validated, tainted, nx) };
+    if diag_n >= 700 {
+        // DIAG: read back out-params + first data word after orig.
+        let (v, t, n) = if validated.is_null() || tainted.is_null() || nx.is_null() {
+            (0, 0, 0)
+        } else {
+            // SAFETY: diag readback of the target's own out-params
+            // (all non-null in this branch).
+            unsafe { (*validated, *tainted, *nx) }
+        };
+        let dw = if data.is_null() {
+            0u32
+        } else {
+            // SAFETY: data is the validated page (PAGE_SIZE mapped);
+            // read_unaligned tolerates any alignment.
+            unsafe { core::ptr::read_unaligned(data.cast::<u32>()) }
+        };
+        hp_log_args(
+            usize::try_from(i64::from(v)).unwrap_or(0),
+            usize::try_from(i64::from(t)).unwrap_or(0),
+            usize::try_from(i64::from(n)).unwrap_or(0),
+            usize::try_from(u64::from(dw)).unwrap_or(0),
+            0,
+            0,
+            0,
+        );
+    }
     if diag_n <= 3000 {
         hp_log(b"HP-DIRECTDONE ", diag_n);
     }
