@@ -14,6 +14,7 @@ members = [
     "crates/rilu-plugin-macros",
     "crates/rilu-plugin-sys",
     "examples/rilu-plugin-example",
+    "examples/rilu-plugin-cryptexfixup",
     "hosts/xtask",
     "hosts/rilu-host",
     "hosts/rilu-build",
