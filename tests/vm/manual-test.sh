@@ -115,6 +115,8 @@ grep -qx "PLUGIN-NVRAM-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # EFI runtime: BootOrder hit (OK/BIG) + missing-var NOT_FOUND (exact).
 grep -qE "PLUGIN-EFI-(OK|BIG)" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "PLUGIN-EFI-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# M5 migration: CryptexFixup APFS text patch applied (rendezvous path).
+grep -qx "CRYPT-PATCHED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # NVRAM write: non-allowlisted set must fail NOT_FOUND (exact) always;
 # the idempotent rewrite needs rilu.nvram=1 (else DISABLED is the proof).
 grep -qx "PLUGIN-NVWRITE-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0
