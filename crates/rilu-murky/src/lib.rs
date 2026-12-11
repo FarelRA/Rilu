@@ -754,7 +754,7 @@ impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
                     "cli",
                     prev = out(reg) prev_flags,
                     options(nomem, nostack)
-                )
+                );
             };
             Ok(alloc::boxed::Box::new(LocalQuiesceGuard {
                 restore_if: prev_flags & 0x200 != 0,
