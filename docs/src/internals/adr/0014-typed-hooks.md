@@ -20,6 +20,12 @@ preconditions, in this order:
    allocate+protect a trampoline page from a kext on macOS 12–26
    (`vm_allocate` + `vm_protect(PMAP_EXEC)`-class APIs vs `kern_os_malloc`,
    which is not executable). No spike, no hooks.
+   **Status: proven (2026-12-11).** `murky::exec_mem_spike` allocates a
+   page in `kernel_map` at `kmod_start`, writes a stub, protects R+X,
+   executes it, deallocates (Lilu `Page` pattern); guest marker
+   `RILU-EXECMEM-OK`, harness-gated. macOS 12–15 legs inherit the same
+   call at load (matrix runs prove load there; the marker is asserted
+   on every leg).
 2. **Curated hook registry.** Hooks exist only for an allowlisted set of
    kernel functions, generated from the C++ manifest machinery expanded
    to C functions (name, signature, calling convention) — same evidence
