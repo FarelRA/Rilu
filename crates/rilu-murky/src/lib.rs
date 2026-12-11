@@ -102,6 +102,16 @@ unsafe extern "C" {
     /// XNU `VNOP_READ` (`bsd/vfs/kpi_vfs.c`): dispatch a read through the
     /// vnode ops vector; returns an errno.
     pub fn VNOP_READ(vp: *mut c_void, uio: *mut c_void, ioflag: i32, ctx: *mut c_void) -> i32;
+    /// `OSString::withCString` (`libkern/c++/OSString.h`): probe-object
+    /// constructor for kind detection (retained `OSPtr` return in rax).
+    #[link_name = "_ZN8OSString11withCStringEPKc"]
+    pub fn osstring_with_cstring(s: *const c_char) -> *mut c_void;
+    /// `OSNumber::withNumber(unsigned long long, unsigned int)` probe.
+    #[link_name = "_ZN8OSNumber10withNumberEyj"]
+    pub fn osnumber_with_number(value: u64, bits: u32) -> *mut c_void;
+    /// `OSBoolean::withBoolean(bool)` probe.
+    #[link_name = "_ZN9OSBoolean11withBooleanEb"]
+    pub fn osboolean_with_boolean(value: bool) -> *mut c_void;
     /// Kernel Mach-O header (defined by the kernel image; its address is
     /// the kernel base including the KASLR slide).
     pub static mh_execute_header: u8;
@@ -1205,6 +1215,21 @@ const SLOT_RELEASE: usize = 0x28;
 /// declaration-order distance from the anchored `getProperty` slot 85).
 #[cfg(not(feature = "host-mock"))]
 const SLOT_SET_PROPERTY: usize = 0x268;
+/// `OSNumber::unsigned64BitValue() const -> UInt64` (slot 40; measured
+/// `call [rax+0x150]` at Lilu's prelink-image address computation,
+/// adjacent to the measured `unsigned32BitValue` slot 39 at disp
+/// `0x148`).
+#[cfg(not(feature = "host-mock"))]
+const SLOT_OSNUMBER_VALUE64: usize = 0x150;
+/// `OSString::getLength() const -> UInt32` (slot 58; disp `0x1e0` by
+/// declaration-order distance from measured `isEqualTo(const char*)`
+/// slot 63 at disp `0x208`, Lilu `kern_mach.cpp` `CFBundleIdentifier` site).
+#[cfg(not(feature = "host-mock"))]
+const SLOT_OSSTRING_GET_LENGTH: usize = 0x1e0;
+/// `OSString::getCStringNoCopy() const -> const char*` (slot 61; disp
+/// `0x1f8`, same anchored derivation as `SLOT_OSSTRING_GET_LENGTH`).
+#[cfg(not(feature = "host-mock"))]
+const SLOT_OSSTRING_GET_CSTR: usize = 0x1f8;
 
 /// Read the function pointer at `obj`'s vtable + `disp` and call it as
 /// `fn(this, arg) -> usize`-shaped signatures via transmute at the
@@ -1272,6 +1297,7 @@ impl rilu_pristine::services::DeviceBackend for MurkyDeviceBackend {
 
 /// Inner device-property sequence with plane/entry/prop lifetimes managed here.
 #[cfg(not(feature = "host-mock"))]
+#[allow(clippy::too_many_lines)] // one lookup+dispatch sequence; splitting hides entry lifetime
 fn murky_device_property_inner(
     device_path: &str,
     key: &str,
@@ -1341,7 +1367,11 @@ fn murky_device_property_inner(
             murky_release(entry);
             return Err(Status::NOT_FOUND);
         }
-        // OSData verification: compare vptrs with a fresh OSData probe.
+        // Kind verification by vptr comparison against fresh probes:
+        // OSData (existing path), then OSString, then OSNumber/OSBoolean
+        // (8-byte little-endian value semantics). Other kinds fail closed.
+        // SAFETY: prop is a live OSObject owned by entry; first qword is the vptr.
+        let prop_vptr = unsafe { core::ptr::read(prop.cast::<*const u8>()) };
         let probe_src = [0u8; 1];
         // SAFETY: probe_src lives for the call; withBytes copies it.
         let probe = unsafe { cpp::osdata_with_bytes(probe_src.as_ptr().cast::<c_void>(), 1) };
@@ -1349,29 +1379,21 @@ fn murky_device_property_inner(
             murky_release(entry);
             return Err(Status::IO);
         }
-        // SAFETY: probe/prop are live OSObjects; first qword is the vptr.
-        let (probe_vptr, prop_vptr) = unsafe {
-            (
-                core::ptr::read(probe.cast::<*const u8>()),
-                core::ptr::read(prop.cast::<*const u8>()),
-            )
-        };
+        // SAFETY: probe is a live OSObject; first qword is the vptr.
+        let data_vptr = unsafe { core::ptr::read(probe.cast::<*const u8>()) };
         murky_release(probe);
-        if probe_vptr != prop_vptr {
-            murky_release(entry);
-            return Err(Status::UNSUPPORTED);
-        }
-        let get_len: unsafe extern "C" fn(*mut c_void) -> u32 =
+        if prop_vptr == data_vptr {
+            let get_len: unsafe extern "C" fn(*mut c_void) -> u32 =
                 // SAFETY: slot 0x140 measured as OSData::getLength.
                 unsafe { core::mem::transmute::<u64, unsafe extern "C" fn(*mut c_void) -> u32>(vcall_at(prop, SLOT_OSDATA_GET_LENGTH)) };
-        // SAFETY: prop verified OSData above and owned by entry (alive).
-        let len = unsafe { get_len(prop) };
-        let len_usize = usize::try_from(len).unwrap_or(usize::MAX);
-        if len_usize > out.len() {
-            murky_release(entry);
-            return Ok(rilu_pristine::services::BackendRead::TooSmall(len_usize));
-        }
-        let get_bytes: unsafe extern "C" fn(*mut c_void) -> *const u8 =
+            // SAFETY: prop verified OSData above and owned by entry (alive).
+            let len = unsafe { get_len(prop) };
+            let len_usize = usize::try_from(len).unwrap_or(usize::MAX);
+            if len_usize > out.len() {
+                murky_release(entry);
+                return Ok(rilu_pristine::services::BackendRead::TooSmall(len_usize));
+            }
+            let get_bytes: unsafe extern "C" fn(*mut c_void) -> *const u8 =
                 // SAFETY: slot 0x178 measured as OSData::getBytesNoCopy.
                 unsafe {
                     core::mem::transmute::<
@@ -1379,20 +1401,100 @@ fn murky_device_property_inner(
                         unsafe extern "C" fn(*mut c_void) -> *const u8,
                     >(vcall_at(prop, SLOT_OSDATA_GET_BYTES))
                 };
-        // SAFETY: prop verified OSData; bytes owned by prop/entry.
-        let bytes = unsafe { get_bytes(prop) };
-        if bytes.is_null() && len_usize > 0 {
+            // SAFETY: prop verified OSData; bytes owned by prop/entry.
+            let bytes = unsafe { get_bytes(prop) };
+            if bytes.is_null() && len_usize > 0 {
+                murky_release(entry);
+                return Err(Status::IO);
+            }
+            if len_usize > 0 {
+                // SAFETY: bytes points to len readable bytes owned by prop;
+                // out is the caller's live writable buffer; copy before
+                // releasing the entry that owns prop.
+                unsafe { core::ptr::copy_nonoverlapping(bytes, out.as_mut_ptr(), len_usize) };
+            }
             murky_release(entry);
-            return Err(Status::IO);
+            return Ok(rilu_pristine::services::BackendRead::Done(len_usize));
         }
-        if len_usize > 0 {
-            // SAFETY: bytes points to len readable bytes owned by prop;
-            // out is the caller's live writable buffer; copy before
-            // releasing the entry that owns prop.
-            unsafe { core::ptr::copy_nonoverlapping(bytes, out.as_mut_ptr(), len_usize) };
+        // OSString probe + read path.
+        // SAFETY: c"p" is a static NUL-terminated literal for the call.
+        let sprobe = unsafe { osstring_with_cstring(c"p".as_ptr()) };
+        if !sprobe.is_null() {
+            // SAFETY: sprobe is a live OSObject; first qword is the vptr.
+            let svptr = unsafe { core::ptr::read(sprobe.cast::<*const u8>()) };
+            murky_release(sprobe);
+            if prop_vptr == svptr {
+                let get_slen: unsafe extern "C" fn(*mut c_void) -> u32 =
+                    // SAFETY: slot 0x1e0 derived OSString::getLength (see const doc).
+                    unsafe { core::mem::transmute::<u64, unsafe extern "C" fn(*mut c_void) -> u32>(vcall_at(prop, SLOT_OSSTRING_GET_LENGTH)) };
+                // SAFETY: prop verified OSString above and owned by entry.
+                let slen = unsafe { get_slen(prop) };
+                let slen_usize = usize::try_from(slen).unwrap_or(usize::MAX);
+                if slen_usize > out.len() {
+                    murky_release(entry);
+                    return Ok(rilu_pristine::services::BackendRead::TooSmall(slen_usize));
+                }
+                let get_cstr: unsafe extern "C" fn(*mut c_void) -> *const u8 =
+                    // SAFETY: slot 0x1f8 derived OSString::getCStringNoCopy.
+                    unsafe {
+                        core::mem::transmute::<
+                            u64,
+                            unsafe extern "C" fn(*mut c_void) -> *const u8,
+                        >(vcall_at(prop, SLOT_OSSTRING_GET_CSTR))
+                    };
+                // SAFETY: prop verified OSString; C string owned by prop/entry.
+                let cbytes = unsafe { get_cstr(prop) };
+                if cbytes.is_null() && slen_usize > 0 {
+                    murky_release(entry);
+                    return Err(Status::IO);
+                }
+                if slen_usize > 0 {
+                    // SAFETY: cbytes points to slen readable bytes owned by
+                    // prop; copy before releasing the owning entry.
+                    unsafe { core::ptr::copy_nonoverlapping(cbytes, out.as_mut_ptr(), slen_usize) };
+                }
+                murky_release(entry);
+                return Ok(rilu_pristine::services::BackendRead::Done(slen_usize));
+            }
+        }
+        // OSNumber / OSBoolean probes: value64 slot is inherited at the
+        // same index in both vtables (OSBoolean derives OSNumber).
+        let mut is_number = false;
+        // SAFETY: scalar arguments only; returns retained OSNumber or null.
+        let nprobe = unsafe { osnumber_with_number(1, 64) };
+        if !nprobe.is_null() {
+            // SAFETY: nprobe is a live OSObject; first qword is the vptr.
+            let nvptr = unsafe { core::ptr::read(nprobe.cast::<*const u8>()) };
+            murky_release(nprobe);
+            is_number = nvptr == prop_vptr;
+        }
+        if !is_number {
+            // SAFETY: scalar argument only; returns retained OSBoolean or null.
+            let bprobe = unsafe { osboolean_with_boolean(true) };
+            if !bprobe.is_null() {
+                // SAFETY: bprobe is a live OSObject; first qword is the vptr.
+                let bvptr = unsafe { core::ptr::read(bprobe.cast::<*const u8>()) };
+                murky_release(bprobe);
+                is_number = bvptr == prop_vptr;
+            }
+        }
+        if is_number {
+            let get64: unsafe extern "C" fn(*mut c_void) -> u64 =
+                // SAFETY: slot 0x150 measured OSNumber::unsigned64BitValue.
+                unsafe { core::mem::transmute::<u64, unsafe extern "C" fn(*mut c_void) -> u64>(vcall_at(prop, SLOT_OSNUMBER_VALUE64)) };
+            // SAFETY: prop verified OSNumber/OSBoolean above and owned by entry.
+            let val = unsafe { get64(prop) };
+            murky_release(entry);
+            if out.len() < 8 {
+                return Ok(rilu_pristine::services::BackendRead::TooSmall(8));
+            }
+            if let Some(dst) = out.get_mut(..8) {
+                dst.copy_from_slice(&val.to_le_bytes());
+            }
+            return Ok(rilu_pristine::services::BackendRead::Done(8));
         }
         murky_release(entry);
-        Ok(rilu_pristine::services::BackendRead::Done(len_usize))
+        Err(Status::UNSUPPORTED)
     }
 }
 

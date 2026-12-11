@@ -123,6 +123,18 @@ impl Plugin for Example {
             Err(_) => ctx.log_info("PLUGIN-DEV-MISSING-WRONGSTATUS"),
             Ok(_) => ctx.log_info("PLUGIN-DEV-MISSING-UNEXPECTED-OK"),
         }
+        // Discovery (temporary): OSString/OSNumber/OSBoolean candidates.
+        for (path, key, marker) in [
+            ("IODeviceTree:/options", "boot-args", "PLUGIN-DEVDISC-A"),
+            ("IODeviceTree:/efi", "has-terminal", "PLUGIN-DEVDISC-B"),
+            ("IODeviceTree:/efi", "firmware-revision", "PLUGIN-DEVDISC-C"),
+            ("/", "OSPrelinkKextCount", "PLUGIN-DEVDISC-D"),
+        ] {
+            match ctx.device_property(path, key, &mut devbuf) {
+                Ok(_) | Err(Status::INVALID_ARGUMENT) => ctx.log_info(marker),
+                Err(_) => {}
+            }
+        }
         // NVRAM-read guest proof (M3): allowlisted variables exist on
         // the VM (boot-args is set by OpenCore); a non-allowlisted name
         // must fail closed with NOT_FOUND at the policy layer.
