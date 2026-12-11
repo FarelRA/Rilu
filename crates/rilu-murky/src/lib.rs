@@ -1687,7 +1687,10 @@ fn murky_nvram_set(name: &str, value: &[u8]) -> Result<(), rilu_abi::Status> {
     }
     let mut entry = murky_plane_lookup(b"/options\0", dt_plane);
     if entry.is_null() {
+        serial_write(b"NVSET-ENTRY-CHOSEN\n");
         entry = murky_plane_lookup(b"/chosen\0", dt_plane);
+    } else {
+        serial_write(b"NVSET-ENTRY-OPTIONS\n");
     }
     if entry.is_null() {
         return Err(Status::NOT_FOUND);
@@ -1706,9 +1709,11 @@ fn murky_nvram_set(name: &str, value: &[u8]) -> Result<(), rilu_abi::Status> {
     // retained OSData (released below on every path).
     let data = unsafe { cpp::osdata_with_bytes(value.as_ptr().cast::<c_void>(), len_u32) };
     if data.is_null() {
+        serial_write(b"NVSET-DATA-NULL\n");
         murky_release(entry);
         return Err(Status::IO);
     }
+    serial_write(b"NVSET-DATA-OK\n");
     let set_prop: unsafe extern "C" fn(*mut c_void, *const i8, *mut c_void) -> bool =
         // SAFETY: slot 0x268 measured as setProperty(const char*, OSObject*).
         unsafe {
@@ -1720,6 +1725,11 @@ fn murky_nvram_set(name: &str, value: &[u8]) -> Result<(), rilu_abi::Status> {
     // SAFETY: entry retained from fromPath; ckey NUL-terminated stack
     // storage; data is a live retained OSData for the call.
     let ok = unsafe { set_prop(entry, ckey.as_ptr().cast::<i8>(), data) };
+    serial_write(if ok {
+        b"NVSET-RET-1\n"
+    } else {
+        b"NVSET-RET-0\n"
+    });
     murky_release(data);
     murky_release(entry);
     if ok { Ok(()) } else { Err(Status::IO) }
