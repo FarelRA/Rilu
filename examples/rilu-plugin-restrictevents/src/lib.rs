@@ -240,6 +240,7 @@ fn is_shared_cache_path(path: &str) -> bool {
 /// The original's `performReplacements`: path-gated find/replace
 /// on a validated page. Returns the number of replacement sites
 /// patched (the branch taken; `> 0` means an edit happened).
+#[allow(dead_code)] // diag11
 fn perform_replacements(path: &str, data: &mut [u8], cfg: &RevConfig) -> u32 {
     let model = cfg.model_pair();
     if let Some((find, repl)) = model
@@ -297,9 +298,10 @@ fn cs_page_cb(
     tainted: *mut i32,
     nx: *mut i32,
 ) -> u32 {
-    orig(data, validated, tainted, nx);
+    let _ = (orig, path, data, validated, tainted, nx);
     let cfg = snapshot_config();
-    perform_replacements(path, data, &cfg)
+    let _ = cfg;
+    0 // DIAG11 snapshot only
 }
 
 /// `RestrictEvents` plugin state.
