@@ -1221,15 +1221,16 @@ const SLOT_SET_PROPERTY: usize = 0x268;
 /// `0x148`).
 #[cfg(not(feature = "host-mock"))]
 const SLOT_OSNUMBER_VALUE64: usize = 0x150;
-/// `OSString::getLength() const -> UInt32` (slot 58; disp `0x1e0` by
+/// `OSString::getLength() const -> UInt32` (slot 36; disp `0x130` by
 /// declaration-order distance from measured `isEqualTo(const char*)`
-/// slot 63 at disp `0x208`, Lilu `kern_mach.cpp` `CFBundleIdentifier` site).
+/// slot 41 at disp `0x158`, Lilu `kern_mach.cpp` `CFBundleIdentifier`
+/// site: dict `getObject` -> `OSString` cast -> `call [rcx+0x158]`).
 #[cfg(not(feature = "host-mock"))]
-const SLOT_OSSTRING_GET_LENGTH: usize = 0x1e0;
-/// `OSString::getCStringNoCopy() const -> const char*` (slot 61; disp
-/// `0x1f8`, same anchored derivation as `SLOT_OSSTRING_GET_LENGTH`).
+const SLOT_OSSTRING_GET_LENGTH: usize = 0x130;
+/// `OSString::getCStringNoCopy() const -> const char*` (slot 39; disp
+/// `0x148`, same anchored derivation as `SLOT_OSSTRING_GET_LENGTH`).
 #[cfg(not(feature = "host-mock"))]
-const SLOT_OSSTRING_GET_CSTR: usize = 0x1f8;
+const SLOT_OSSTRING_GET_CSTR: usize = 0x148;
 
 /// Read the function pointer at `obj`'s vtable + `disp` and call it as
 /// `fn(this, arg) -> usize`-shaped signatures via transmute at the
@@ -1425,7 +1426,7 @@ fn murky_device_property_inner(
             murky_release(sprobe);
             if prop_vptr == svptr {
                 let get_slen: unsafe extern "C" fn(*mut c_void) -> u32 =
-                    // SAFETY: slot 0x1e0 derived OSString::getLength (see const doc).
+                    // SAFETY: slot 0x130 derived OSString::getLength (see const doc).
                     unsafe { core::mem::transmute::<u64, unsafe extern "C" fn(*mut c_void) -> u32>(vcall_at(prop, SLOT_OSSTRING_GET_LENGTH)) };
                 // SAFETY: prop verified OSString above and owned by entry.
                 let slen = unsafe { get_slen(prop) };
@@ -1435,7 +1436,7 @@ fn murky_device_property_inner(
                     return Ok(rilu_pristine::services::BackendRead::TooSmall(slen_usize));
                 }
                 let get_cstr: unsafe extern "C" fn(*mut c_void) -> *const u8 =
-                    // SAFETY: slot 0x1f8 derived OSString::getCStringNoCopy.
+                    // SAFETY: slot 0x148 derived OSString::getCStringNoCopy.
                     unsafe {
                         core::mem::transmute::<
                             u64,
