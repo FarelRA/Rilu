@@ -3,8 +3,10 @@
 //! layer (with `rilu-murky`) performs them transactionally.
 //!
 //! Semantics (dangerous parts, per plan):
-//! - Text patches require the `mp_cpus_call` rendezvous; unavailable or
-//!   unprovable quiesce ⇒ `UNSUPPORTED`, no write.
+//! - Text patches quiesce the writing CPU locally (interrupts off,
+//!   Lilu `setKernelWriting` pattern in murky); the earlier
+//!   `mp_cpus_call` rendezvous design hung the guest at registration
+//!   time and was replaced (see murky section header).
 //! - Data patches go through CR0.WP clearing inside `KernelMemory`.
 //! - Expected bytes are re-checked at write time (TOCTOU); overlap with
 //!   live patches is rejected; every commit/revert is journaled with a
@@ -50,7 +52,6 @@ pub fn apply(
         let snapshot = state.journal.begin_commit(id)?;
         Ok((id, snapshot))
     })?;
-    rilu_murky::serial_write(b"PATCH-STAGED\n");
     let outcome = commit_write_unlocked(&snapshot, is_text);
     match outcome {
         Ok(()) => {

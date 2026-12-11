@@ -39,8 +39,6 @@ unsafe extern "C" {
     pub fn IOLog(fmt: *const c_char, ...);
     /// XNU `panic` (printf-style, noreturn).
     pub fn panic(fmt: *const c_char, ...) -> !;
-    /// XNU `mp_cpus_call`: run `func(arg)` on every CPU, wait for completion.
-    pub fn mp_cpus_call(func: unsafe extern "C" fn(*mut c_void), arg: *mut c_void) -> i32;
     /// XNU `mp_ncpus`: number of processors (read-only after boot).
     pub static mp_ncpus: u32;
     /// XNU `thread_call_allocate`.
@@ -693,116 +691,44 @@ impl rilu_pristine::journal::MemoryAccess for KernelMemory {
     }
 }
 
-// ---- CPU rendezvous for text patches ------------------------------------------
+// ---- CPU quiesce for text patches (Lilu setKernelWriting pattern) ----------
+//
+// Lilu does NOT rendezvous text patches across CPUs: it disables
+// interrupts on the writing CPU, clears CR0.WP, writes, and restores
+// (`MachInfo::setKernelWriting`, kern_mach.cpp; the `cli`/`sti` pair
+// mirrors its `setInterrupts`). Our earlier mp_cpus_call rendezvous
+// hung the guest at plugin-registration time (guest-proven in this
+// series), so quiesce here is the Lilu-faithful local variant.
+// Residual risk (other CPUs could execute torn bytes if they call
+// the target concurrently) matches Lilu's accepted semantics;
+// patches normally land before the target runs. The write itself
+// goes through KernelMemory::write_bytes (CR0.WP toggle per write).
 
+/// Local quiesce guard: restores the interrupt flag on release/drop.
 #[cfg(not(feature = "host-mock"))]
-struct RendezvousState {
-    acks: core::sync::atomic::AtomicU32,
-    release: core::sync::atomic::AtomicBool,
-    done: core::sync::atomic::AtomicBool,
-    #[allow(dead_code)] // retained for guard diagnostics
-    ncpus: u32,
+struct LocalQuiesceGuard {
+    restore_if: bool,
 }
 
 #[cfg(not(feature = "host-mock"))]
-struct RendezvousGuardImpl {
-    state: *mut RendezvousState,
-    thread_param: *mut c_void,
-}
-
-// SAFETY: the guard is the sole owner of the state from quiesce() until
-// release; the helper thread only touches it through the atomic fields.
-#[cfg(not(feature = "host-mock"))]
-unsafe impl Send for RendezvousGuardImpl {}
-
-#[cfg(not(feature = "host-mock"))]
-impl rilu_pristine::journal::RendezvousGuard for RendezvousGuardImpl {
+impl rilu_pristine::journal::RendezvousGuard for LocalQuiesceGuard {
     fn release(&mut self) {
-        self.finish();
+        if self.restore_if {
+            // SAFETY: sti only re-enables interrupts we disabled at quiesce.
+            unsafe { core::arch::asm!("sti", options(nomem, nostack)) };
+            self.restore_if = false;
+        }
     }
 }
 
 #[cfg(not(feature = "host-mock"))]
-impl RendezvousGuardImpl {
-    fn finish(&mut self) {
-        if self.state.is_null() {
-            return;
-        }
-        // SAFETY: state is owned by this guard (allocated in quiesce,
-        // freed below after the helper thread signals done).
-        unsafe {
-            (*self.state)
-                .release
-                .store(true, core::sync::atomic::Ordering::Release);
-            // Bounded wait for the helper's mp_cpus_call to return.
-            let mut spins = 0u32;
-            while !(*self.state)
-                .done
-                .load(core::sync::atomic::Ordering::Acquire)
-                && spins < 10_000_000
-            {
-                core::hint::spin_loop();
-                spins = spins.wrapping_add(1);
-            }
-            #[cfg(not(feature = "host-mock"))]
-            if !self.thread_param.is_null() {
-                thread_call_free(self.thread_param);
-            }
-            <KernelAlloc as core::alloc::Allocator>::deallocate(
-                &KernelAlloc,
-                core::ptr::NonNull::new_unchecked(self.state.cast::<u8>()),
-                core::alloc::Layout::new::<RendezvousState>(),
-            );
-        }
-        self.state = core::ptr::null_mut();
-        self.thread_param = core::ptr::null_mut();
-    }
-}
-
-#[cfg(not(feature = "host-mock"))]
-impl Drop for RendezvousGuardImpl {
+impl Drop for LocalQuiesceGuard {
     fn drop(&mut self) {
-        self.finish();
+        rilu_pristine::journal::RendezvousGuard::release(self);
     }
 }
 
-#[cfg(not(feature = "host-mock"))]
-unsafe extern "C" fn ack_and_wait(arg: *mut c_void) {
-    // SAFETY: arg is the RendezvousState owned by the guard; atomics make
-    // concurrent access from all CPUs sound.
-    unsafe {
-        let state = &*arg.cast::<RendezvousState>();
-        state
-            .acks
-            .fetch_add(1, core::sync::atomic::Ordering::AcqRel);
-        let mut spins = 0u32;
-        while !state.release.load(core::sync::atomic::Ordering::Acquire) && spins < 50_000_000 {
-            core::hint::spin_loop();
-            spins = spins.wrapping_add(1);
-        }
-    }
-}
-
-#[cfg(not(feature = "host-mock"))]
-unsafe extern "C" fn rendezvous_thread(param: *mut c_void, arg: *mut c_void) {
-    let _ = param;
-    // SAFETY: arg is the RendezvousState; mp_cpus_call runs ack_and_wait on
-    // every CPU and returns only after all complete (spin-bounded above).
-    unsafe {
-        let _ = mp_cpus_call(ack_and_wait, arg);
-        (*arg.cast::<RendezvousState>())
-            .done
-            .store(true, core::sync::atomic::Ordering::Release);
-    }
-}
-
-/// Real `mp_cpus_call` rendezvous (text patches).
-///
-/// Protocol: a helper kernel thread runs `mp_cpus_call(ack_and_wait)`;
-/// each CPU increments `acks` and spins until `release`. The patcher
-/// waits for `acks == ncpus` (bounded), patches, then releases. Any
-/// failure (no helper thread, missing CPUs, timeout) is `UNSUPPORTED`
-/// and no text is written — fail closed (experiment E3 gates the symbol).
+/// Text-patch quiesce (see section header).
 #[derive(Debug, Clone, Copy)]
 pub struct CpuRendezvous;
 
@@ -816,97 +742,30 @@ impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
             // Single-threaded host model: nothing else can execute.
             Ok(alloc::boxed::Box::new(HostGuard))
         }
-        #[cfg(not(feature = "host-mock"))]
+        #[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
         {
-            serial_write(b"QUA-START\n");
-            let ncpus = cpu_count();
-            serial_write(match ncpus {
-                0 => b"QUA-CPU0\n",
-                4 => b"QUA-CPU4\n",
-                _ => b"QUA-CPUOTHER\n",
-            });
-            if ncpus == 0 {
-                return Err(rilu_abi::Status::UNSUPPORTED);
-            }
-            let layout = core::alloc::Layout::new::<RendezvousState>();
-            let allocation =
-                <KernelAlloc as core::alloc::Allocator>::allocate(&KernelAlloc, layout)
-                    .map_err(|_| rilu_abi::Status::NO_MEMORY)?;
-            serial_write(b"QUA-ALLOC\n");
-            let state_ptr: *mut RendezvousState = allocation.cast::<u8>().as_ptr().cast();
-            // SAFETY: fresh allocation sized for RendezvousState; writing
-            // the initial value once, before any sharing.
+            let prev_flags: u64;
+            // SAFETY: pushf/pop reads RFLAGS into a register; cli then
+            // clears IF on this CPU. No memory operands are touched.
             unsafe {
-                state_ptr.write(RendezvousState {
-                    acks: core::sync::atomic::AtomicU32::new(0),
-                    release: core::sync::atomic::AtomicBool::new(false),
-                    done: core::sync::atomic::AtomicBool::new(false),
-                    ncpus,
-                });
-            }
-            // SAFETY: state_ptr stays valid until the guard frees it after
-            // the helper thread signals `done`.
-            unsafe {
-                serial_write(b"QUA-PREALLOC\n");
-                let param = thread_call_allocate();
-                serial_write(b"QUA-TCALLOC\n");
-                if param.is_null() {
-                    <KernelAlloc as core::alloc::Allocator>::deallocate(
-                        &KernelAlloc,
-                        allocation.cast::<u8>(),
-                        layout,
-                    );
-                    return Err(rilu_abi::Status::UNSUPPORTED);
-                }
-                thread_call_setup(param, rendezvous_thread, state_ptr.cast());
-                serial_write(b"QUA-ENTER\n");
-                thread_call_enter(param);
-                let mut spins = 0u32;
-                while (*state_ptr)
-                    .acks
-                    .load(core::sync::atomic::Ordering::Acquire)
-                    < ncpus
-                    && spins < 50_000_000
-                {
-                    core::hint::spin_loop();
-                    spins = spins.wrapping_add(1);
-                }
-                serial_write(b"QUA-SPIN-DONE\n");
-                let acked = (*state_ptr)
-                    .acks
-                    .load(core::sync::atomic::Ordering::Acquire)
-                    >= ncpus;
-                if !acked {
-                    (*state_ptr)
-                        .release
-                        .store(true, core::sync::atomic::Ordering::Release);
-                    // Wait (bounded) for the helper to exit mp_cpus_call
-                    // before freeing the state it still reads.
-                    let mut done_spins = 0u32;
-                    while !(*state_ptr)
-                        .done
-                        .load(core::sync::atomic::Ordering::Acquire)
-                        && done_spins < 10_000_000
-                    {
-                        core::hint::spin_loop();
-                        done_spins = done_spins.wrapping_add(1);
-                    }
-                    thread_call_free(param);
-                    <KernelAlloc as core::alloc::Allocator>::deallocate(
-                        &KernelAlloc,
-                        allocation.cast::<u8>(),
-                        layout,
-                    );
-                    return Err(rilu_abi::Status::UNSUPPORTED);
-                }
-                Ok(alloc::boxed::Box::new(RendezvousGuardImpl {
-                    state: state_ptr,
-                    thread_param: param,
-                })
-                    as alloc::boxed::Box<
-                        dyn rilu_pristine::journal::RendezvousGuard + '_,
-                    >)
-            }
+                core::arch::asm!(
+                    "pushf",
+                    "pop {prev}",
+                    "cli",
+                    prev = out(reg) prev_flags,
+                    options(nomem, nostack)
+                )
+            };
+            Ok(alloc::boxed::Box::new(LocalQuiesceGuard {
+                restore_if: prev_flags & 0x200 != 0,
+            })
+                as alloc::boxed::Box<
+                    dyn rilu_pristine::journal::RendezvousGuard + '_,
+                >)
+        }
+        #[cfg(all(not(feature = "host-mock"), not(target_arch = "x86_64")))]
+        {
+            Err(rilu_abi::Status::UNSUPPORTED)
         }
     }
 }

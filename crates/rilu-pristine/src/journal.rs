@@ -45,7 +45,9 @@ pub trait MemoryAccess {
 /// If quiesce cannot be proven, implementations return `UNSUPPORTED` and
 /// the caller must not write text.
 pub trait TextRendezvous {
-    /// Quiesce all CPUs. The returned guard releases the rendezvous on drop.
+    /// Quiesce for a text write (implementation-defined scope; the
+    /// kernel implementation quiesces the writing CPU locally,
+    /// Lilu-style). The returned guard releases on drop.
     /// # Errors
     /// `UNSUPPORTED` when a rendezvous is unavailable or unprovable.
     fn quiesce(&self) -> Result<Box<dyn RendezvousGuard + '_>, Status>;
