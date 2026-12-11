@@ -224,6 +224,16 @@ impl Example {
                 Ok(_) => ctx.log_info("PLUGIN-NVB-DOTLESS"),
                 Err(_) => ctx.log_info("PLUGIN-NVB-DOTLESS-ABSENT"),
             }
+            let mut g = [0u8; 16];
+            match ctx.boot_arg("debug", &mut g) {
+                Ok(_) => ctx.log_info("PLUGIN-NVB-DEBUG"),
+                Err(_) => ctx.log_info("PLUGIN-NVB-DEBUG-ABSENT"),
+            }
+            let mut z = [0u8; 16];
+            match ctx.boot_arg("zztest", &mut z) {
+                Ok(_) => ctx.log_info("PLUGIN-NVB-ZZ"),
+                Err(_) => ctx.log_info("PLUGIN-NVB-ZZ-ABSENT"),
+            }
             let mut k = [0u8; 16];
             match ctx.boot_arg("keepsyms", &mut k) {
                 Ok(n) => {
