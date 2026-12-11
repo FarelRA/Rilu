@@ -691,7 +691,13 @@ unsafe extern "C" fn hooks_create(
         return Status::INVALID_ARGUMENT;
     }
     let mut id = 0u32;
-    match rilu_hack::hooks::create(token, hook_id, callback as u64, arg as u64, &mut id) {
+    match rilu_hack::hooks::create(
+        token,
+        hook_id,
+        u64::try_from(callback).unwrap_or(0),
+        u64::try_from(arg).unwrap_or(0),
+        &mut id,
+    ) {
         Ok(()) => {
             // SAFETY: out checked non-null above; caller-provided storage.
             unsafe { *out = id };
