@@ -850,6 +850,7 @@ impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
                     return Err(rilu_abi::Status::UNSUPPORTED);
                 }
                 thread_call_setup(param, rendezvous_thread, state_ptr.cast());
+                serial_write(b"QUA-ENTER\n");
                 thread_call_enter(param);
                 let mut spins = 0u32;
                 while (*state_ptr)
@@ -861,6 +862,7 @@ impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
                     core::hint::spin_loop();
                     spins = spins.wrapping_add(1);
                 }
+                serial_write(b"QUA-SPIN-DONE\n");
                 let acked = (*state_ptr)
                     .acks
                     .load(core::sync::atomic::Ordering::Acquire)
