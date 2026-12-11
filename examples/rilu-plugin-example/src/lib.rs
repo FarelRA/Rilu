@@ -123,18 +123,7 @@ impl Plugin for Example {
             Err(_) => ctx.log_info("PLUGIN-DEV-MISSING-WRONGSTATUS"),
             Ok(_) => ctx.log_info("PLUGIN-DEV-MISSING-UNEXPECTED-OK"),
         }
-        // Discovery (temporary): OSString/OSNumber/OSBoolean candidates.
-        for (path, key, marker) in [
-            ("IODeviceTree:/options", "boot-args", "PLUGIN-DEVDISC-A"),
-            ("IODeviceTree:/efi", "has-terminal", "PLUGIN-DEVDISC-B"),
-            ("IODeviceTree:/efi", "firmware-revision", "PLUGIN-DEVDISC-C"),
-            ("/", "OSPrelinkKextCount", "PLUGIN-DEVDISC-D"),
-        ] {
-            match ctx.device_property(path, key, &mut devbuf) {
-                Ok(_) | Err(Status::INVALID_ARGUMENT) => ctx.log_info(marker),
-                Err(_) => {}
-            }
-        }
+        Self::device_discovery(ctx);
         // NVRAM-read guest proof (M3): allowlisted variables exist on
         // the VM (boot-args is set by OpenCore); a non-allowlisted name
         // must fail closed with NOT_FOUND at the policy layer.
@@ -212,6 +201,21 @@ impl Plugin for Example {
 }
 
 impl Example {
+    fn device_discovery(ctx: &mut Context<'_>) {
+        let mut devbuf = [0u8; 64];
+        for (path, key, marker) in [
+            ("IODeviceTree:/options", "boot-args", "PLUGIN-DEVDISC-A"),
+            ("IODeviceTree:/efi", "has-terminal", "PLUGIN-DEVDISC-B"),
+            ("IODeviceTree:/efi", "firmware-revision", "PLUGIN-DEVDISC-C"),
+            ("/", "OSPrelinkKextCount", "PLUGIN-DEVDISC-D"),
+        ] {
+            match ctx.device_property(path, key, &mut devbuf) {
+                Ok(_) | Err(Status::INVALID_ARGUMENT) => ctx.log_info(marker),
+                Err(_) => {}
+            }
+        }
+    }
+
     fn nvram_write_probe(ctx: &mut Context<'_>) {
         // Idempotent rewrite of the value just read (boot-args unchanged).
         let mut wbuf = [0u8; 128];
