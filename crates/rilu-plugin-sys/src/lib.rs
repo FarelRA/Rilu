@@ -369,6 +369,43 @@ fn hp_log(tag: &[u8], n: usize) {
     rilu_murky::serial_write(b"\n");
 }
 
+/// DIAG: dump shim args as hex (calls near the fault).
+#[allow(clippy::too_many_arguments)]
+fn hp_log_args(a1: usize, a2: usize, a3: usize, a4: usize, a5: usize, a6: usize, a7: usize) {
+    rilu_murky::serial_write(b"HP-ARGS ");
+    for (v, last) in [
+        (a1, false),
+        (a2, false),
+        (a3, false),
+        (a4, false),
+        (a5, false),
+        (a6, false),
+        (a7, true),
+    ] {
+        let mut buf = [b'0'; 16];
+        let mut x = v;
+        let mut i = 16usize;
+        while i > 0 {
+            let Some(prev) = i.checked_sub(1) else { break };
+            i = prev;
+            let d = u8::try_from(x & 0xF).unwrap_or(0);
+            if let Some(slot) = buf.get_mut(i) {
+                *slot = if d < 10 {
+                    b'0'.saturating_add(d)
+                } else {
+                    b'a'.saturating_add(d.saturating_sub(10))
+                };
+            }
+            x >>= 4;
+        }
+        rilu_murky::serial_write(&buf);
+        if !last {
+            rilu_murky::serial_write(b" ");
+        }
+    }
+    rilu_murky::serial_write(b"\n");
+}
+
 /// Detour shim for `cs_validate_page` (hook id 1, BigSur+): builds
 /// the safe author view — vnode path via the host `vnode_path`
 /// helper (ABI 1.3), the validated page as `&mut [u8]`, and a
@@ -417,6 +454,17 @@ extern "C" fn shim_cs_validate_page(
     let diag_n = HOOKPAGE_DIAG_COUNT
         .fetch_add(1, core::sync::atomic::Ordering::AcqRel)
         .saturating_add(1);
+    if diag_n >= 700 {
+        hp_log_args(
+            vp,
+            pager,
+            usize::try_from(offset).unwrap_or(0),
+            data.expose_provenance(),
+            validated.expose_provenance(),
+            tainted.expose_provenance(),
+            nx.expose_provenance(),
+        );
+    }
     if diag_n <= 3000 {
         hp_log(b"HP-IN ", diag_n);
     }
