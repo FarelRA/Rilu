@@ -84,13 +84,27 @@ if mode != "config-only" and not any(e.get("BundlePath") == "Rilu.kext" for e in
 import os as _os
 for _extra in [x for x in _os.environ.get("EXTRA_KEXTS", "").split(",") if x.strip()]:
     _bundle = _os.path.basename(_extra.rstrip("/"))
+    # Executable name from the bundle itself, not the directory name:
+    # artifact downloads strip the .kext dir, so basename can be the
+    # artifact root ("cryptex") while the binary is "CryptexFixup".
+    _macos = _os.path.join(_extra, "Contents", "MacOS")
+    _exe = _bundle.removesuffix(".kext")
+    try:
+        _files = sorted(
+            n for n in _os.listdir(_macos)
+            if _os.path.isfile(_os.path.join(_macos, n))
+        )
+        if _files:
+            _exe = _files[0]
+    except OSError:
+        pass
     if not any(e.get("BundlePath") == _bundle for e in add):
         add.append({
             "Arch": "x86_64",
             "BundlePath": _bundle,
             "Comment": "Rilu VM test extra",
             "Enabled": True,
-            "ExecutablePath": f"Contents/MacOS/{_bundle.removesuffix('.kext')}",
+            "ExecutablePath": f"Contents/MacOS/{_exe}",
             "MaxKernel": "",
             "MinKernel": os.environ.get("RILU_MIN_KERNEL", "25.0.0"),
             "PlistPath": "Contents/Info.plist",
