@@ -74,10 +74,10 @@ jobs:
         run: |
           case "${{ inputs.macos }}" in
             26) echo "board=Mac-CFF7D910A743CAAF" >> "$GITHUB_OUTPUT"; echo "os=latest" >> "$GITHUB_OUTPUT"; echo "minkernel=25.0.0" >> "$GITHUB_OUTPUT" ;;
-            15) echo "board=Mac-0CFF9C7C2B63DF8D" >> "$GITHUB_OUTPUT"; echo "os=15" >> "$GITHUB_OUTPUT"; echo "minkernel=24.0.0" >> "$GITHUB_OUTPUT" ;;
-            14) echo "board=Mac-827FAC58A8FDFA22" >> "$GITHUB_OUTPUT"; echo "os=14" >> "$GITHUB_OUTPUT"; echo "minkernel=23.0.0" >> "$GITHUB_OUTPUT" ;;
-            13) echo "board=Mac-B4831CEBD52A0C4C" >> "$GITHUB_OUTPUT"; echo "os=13" >> "$GITHUB_OUTPUT"; echo "minkernel=22.0.0" >> "$GITHUB_OUTPUT" ;;
-            12) echo "board=Mac-9F18E312C5C2BF0B" >> "$GITHUB_OUTPUT"; echo "os=12" >> "$GITHUB_OUTPUT"; echo "minkernel=21.0.0" >> "$GITHUB_OUTPUT" ;;
+            15) echo "board=Mac-0CFF9C7C2B63DF8D" >> "$GITHUB_OUTPUT"; echo "os=latest" >> "$GITHUB_OUTPUT"; echo "minkernel=24.0.0" >> "$GITHUB_OUTPUT" ;;
+            14) echo "board=Mac-827FAC58A8FDFA22" >> "$GITHUB_OUTPUT"; echo "os=latest" >> "$GITHUB_OUTPUT"; echo "minkernel=23.0.0" >> "$GITHUB_OUTPUT" ;;
+            13) echo "board=Mac-B4831CEBD52A0C4C" >> "$GITHUB_OUTPUT"; echo "os=latest" >> "$GITHUB_OUTPUT"; echo "minkernel=22.0.0" >> "$GITHUB_OUTPUT" ;;
+            12) echo "board=Mac-9F18E312C5C2BF0B" >> "$GITHUB_OUTPUT"; echo "os=latest" >> "$GITHUB_OUTPUT"; echo "minkernel=21.0.0" >> "$GITHUB_OUTPUT" ;;
             *) echo "::error::unsupported macos input"; exit 1 ;;
           esac
       - name: Restore cached recovery ISO
