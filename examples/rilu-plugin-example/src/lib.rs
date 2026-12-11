@@ -201,6 +201,39 @@ impl Plugin for Example {
 
 impl Example {
     fn nvram_write_probe(ctx: &mut Context<'_>) {
+        // Diag (temporary): raw boot_arg forms reaching the guest.
+        {
+            let mut b = [0u8; 16];
+            match ctx.boot_arg("rilu.nvram", &mut b) {
+                Ok(n) => {
+                    let first = b.first().copied().unwrap_or(0);
+                    if first == 1 && n >= 8 {
+                        ctx.log_info("PLUGIN-NVB-NUM1");
+                    } else if first == b'1' {
+                        ctx.log_info("PLUGIN-NVB-STR1");
+                    } else if first == 0 {
+                        ctx.log_info("PLUGIN-NVB-ZERO");
+                    } else {
+                        ctx.log_info("PLUGIN-NVB-OTHER");
+                    }
+                }
+                Err(_) => ctx.log_info("PLUGIN-NVB-ABSENT"),
+            }
+            let mut k = [0u8; 16];
+            match ctx.boot_arg("keepsyms", &mut k) {
+                Ok(n) => {
+                    let first = k.first().copied().unwrap_or(0);
+                    if first == 1 && n >= 8 {
+                        ctx.log_info("PLUGIN-NVB-KEEPNUM1");
+                    } else if first == b'1' {
+                        ctx.log_info("PLUGIN-NVB-KEEPSTR1");
+                    } else {
+                        ctx.log_info("PLUGIN-NVB-KEEPOTHER");
+                    }
+                }
+                Err(_) => ctx.log_info("PLUGIN-NVB-KEEPABSENT"),
+            }
+        }
         // Idempotent rewrite of the value just read (boot-args unchanged).
         let mut wbuf = [0u8; 128];
         match ctx.nvram_get("boot-args", &mut wbuf) {
