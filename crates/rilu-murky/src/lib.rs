@@ -818,6 +818,7 @@ impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
         }
         #[cfg(not(feature = "host-mock"))]
         {
+            serial_write(b"QUA-START\n");
             let ncpus = cpu_count();
             if ncpus == 0 {
                 return Err(rilu_abi::Status::UNSUPPORTED);
