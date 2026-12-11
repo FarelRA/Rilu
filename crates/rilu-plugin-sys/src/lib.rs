@@ -429,6 +429,20 @@ extern "C" fn shim_cs_validate_page(
     tainted: *mut i32,
     nx: *mut i32,
 ) {
+    // DIAG BISECT 6: silent preset-only shim (no serial, no orig, no path).
+    if !validated.is_null() {
+        // SAFETY: diag preset of the target's own out-param.
+        unsafe { *validated = 15 };
+    }
+    if !tainted.is_null() {
+        // SAFETY: diag preset of the target's own out-param.
+        unsafe { *tainted = 0 };
+    }
+    if !nx.is_null() {
+        // SAFETY: diag preset of the target's own out-param.
+        unsafe { *nx = 0 };
+    }
+    return;
     let (cb_addr, user_arg) = match (HOOK_SLOT_CB.get(slot), HOOK_SLOT_ARG.get(slot)) {
         (Some(cb), Some(a)) => (
             cb.load(core::sync::atomic::Ordering::Acquire),
