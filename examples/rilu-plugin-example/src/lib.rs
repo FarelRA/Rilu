@@ -209,6 +209,17 @@ impl Example {
             ("IODeviceTree:/efi", "firmware-revision", "PLUGIN-DEVDISC-C"),
             ("/", "OSPrelinkKextCount", "PLUGIN-DEVDISC-D"),
             ("/", "IOConsoleLocked", "PLUGIN-DEVDISC-E"),
+            (
+                "IODeviceTree:/IOPCIBridge@0",
+                "IOPCIConfigured",
+                "PLUGIN-DEVDISC-F",
+            ),
+            ("IODeviceTree:/PCI0", "IOPCIConfigured", "PLUGIN-DEVDISC-G"),
+            (
+                "/AppleACPIPlatformExpert/PCI0/AppleACPIPCI",
+                "IOPCIConfigured",
+                "PLUGIN-DEVDISC-H",
+            ),
         ] {
             match ctx.device_property(path, key, &mut devbuf) {
                 Ok(_) | Err(Status::INVALID_ARGUMENT) => ctx.log_info(marker),
