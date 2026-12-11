@@ -92,8 +92,8 @@ jobs:
         run: |
           if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
             echo "no registry token configured; dry-run only"
+            echo "rilu-plugin cannot dry-run until rilu-abi is published (registry resolution); abi leaf is verified here, plugin manifest is checked by CI host job"
             cargo publish -p rilu-abi --dry-run --locked
-            cargo publish -p rilu-plugin --dry-run --locked
           else
             cargo publish -p rilu-abi --locked
             cargo publish -p rilu-plugin --locked

@@ -98,7 +98,9 @@ jobs:
           if git tag -l 'v*' | grep -q .; then
             BASE=$(git tag -l 'v*' --sort=-v:refname | head -n1)
             echo "baseline: $BASE"
-            cargo +1.100.1 semver-checks check-release -p rilu-abi -p rilu-plugin --baseline-root "$BASE"
+            BASEDIR=$(mktemp -d)
+            git archive "$BASE" | tar -x -C "$BASEDIR"
+            cargo +1.100.1 semver-checks check-release -p rilu-abi -p rilu-plugin --baseline-root "$BASEDIR"
           else
             echo "no release tag yet; semver baseline check starts at first release"
           fi
