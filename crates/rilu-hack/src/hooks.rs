@@ -146,9 +146,11 @@ pub fn enable(token: u32, handle: u32) -> Result<(), Status> {
         .get_mut(..copy_len)
         .ok_or(Status::INVALID_ARGUMENT)?;
     KernelMemory.read_bytes(target_addr, expected)?;
+    rilu_murky::serial_write(b"HK-READOK\n");
     let (jump, jump_len) =
         rilu_pristine::trampoline::encode_entry_jump(target_addr, detour_addr, copy_len)?;
     let replacement = jump.get(..jump_len).ok_or(Status::INVALID_ARGUMENT)?;
+    rilu_murky::serial_write(b"HK-ENCODED\n");
     let patch_id = patch::apply(
         token,
         target_addr,
@@ -158,6 +160,7 @@ pub fn enable(token: u32, handle: u32) -> Result<(), Status> {
         b"hook detour",
         true,
     )?;
+    rilu_murky::serial_write(b"HK-APPLIED\n");
     with_host(|state: &mut HostState| -> Result<(), Status> {
         let rec = find_hook_mut(state, token, handle)?;
         rec.patch_id = Some(patch_id);
