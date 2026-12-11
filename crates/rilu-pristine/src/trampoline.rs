@@ -53,6 +53,9 @@ pub fn plan_trampoline_prologue(entry: &[u8], min_copy: usize) -> Result<Prologu
         }
         total = total.saturating_add(usize::from(dec.len));
         if total >= min_copy {
+            if total > MAX_PROLOGUE_COPY {
+                return Err(Status::UNSUPPORTED);
+            }
             return Ok(ProloguePlan { copy_len: total });
         }
     }
