@@ -519,7 +519,8 @@ extern "C" fn shim_cs_validate_page(
     // (cs_validate_page contract; RestrictEvents mutates the same
     // range via findAndReplace). The slice is handed to the author
     // callback, which may call orig (same pointer) and edit bytes.
-    let page: &mut [u8] = unsafe { core::slice::from_raw_parts_mut(data, 0) }; // DIAG9 zero-len slice
+    let _ = CS_PAGE_SIZE; // diag9 slice shortened
+    let page: &mut [u8] = unsafe { core::slice::from_raw_parts_mut(data, 0) };
     // DIAG8: preset outs; orig closure is a no-op (skip trampoline).
     if !validated.is_null() {
         // SAFETY: diag preset of the target's own out-param.
