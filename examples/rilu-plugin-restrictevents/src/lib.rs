@@ -291,9 +291,8 @@ fn cs_page_cb(
     tainted: *mut i32,
     nx: *mut i32,
 ) -> u32 {
-    orig(data, validated, tainted, nx);
-    let cfg = snapshot_config();
-    perform_replacements(path, data, &cfg)
+    let _ = (orig, path, data, validated, tainted, nx);
+    0 // DIAG10 immediate return
 }
 
 /// `RestrictEvents` plugin state.
