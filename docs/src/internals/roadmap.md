@@ -203,13 +203,20 @@ serial markers each, harness-gated):
   evidence: `/options` unpopulated/string-typed at Phase B in the
   OpenCore VM; `boot-args` hit via `/chosen`, non-allowlisted name
   policy-`NOT_FOUND`).
-Still `UNSUPPORTED`: `EFI_RUNTIME` (trampoline) and `NVRAM_WRITE`
-(`setProperty` slot unmeasured). Note guest evidence: collection
-callbacks run before mountroot (`rootvnode` unset), so Phase B now
-waits for the root mount before delivering `on_user_ready`.
+- `EFI_RUNTIME`: firmware `GetVariable` (offset 72 in
+  `gPEEFIRuntimeServices`) via an audited MS-x64 trampoline ported
+  from Lilu (no CR3/GDT switch needed on `x86_64`; XNU keeps the
+  runtime mapped), global-variable GUID namespace, spinlock
+  serialized. Guest: `ConOut` exact-size `TooSmall` hit, missing
+  name `NOT_FOUND`. (Fresh OVMF store evidence: `BootOrder` absent,
+  `ConOut`/`Timeout` present.)
+Still `UNSUPPORTED`: `NVRAM_WRITE` (`setProperty` slot unmeasured).
+Note guest evidence: collection callbacks run before mountroot
+(`rootvnode` unset), so Phase B now waits for the root mount before
+delivering `on_user_ready`.
 
 - [ ] Each capability has a positive and negative VM test.
-      (`FILE_READ`/`DEVICE_INFO`/`NVRAM_READ` done; `EFI_RUNTIME` and
+      (`FILE_READ`/`DEVICE_INFO`/`NVRAM_READ`/`EFI_RUNTIME` done;
       `NVRAM_WRITE` pending.)
 - A plugin can read a device property, an EFI variable, an NVRAM variable, and a config
   file through the SDK.
