@@ -66,7 +66,7 @@ impl Plugin for CryptexFixup {
         };
         let mut expected = [0u8; 5];
         if ctx.read(sym, 0, &mut expected).is_err() {
-            ctx.log_info("CRYPT-FAIL");
+            ctx.log_info("CRYPT-FAIL-READ");
             return Ok(());
         }
         // xor eax,eax; ret; nop; nop — _authenticate_root_hash := 0.
@@ -81,7 +81,11 @@ impl Plugin for CryptexFixup {
                 self.patched = true;
                 ctx.log_info("CRYPT-PATCHED");
             }
-            Err(_) => ctx.log_info("CRYPT-FAIL"),
+            Err(Status::MISMATCH) => ctx.log_info("CRYPT-FAIL-MISMATCH"),
+            Err(Status::UNSUPPORTED) => ctx.log_info("CRYPT-FAIL-UNSUPPORTED"),
+            Err(Status::INVALID_ARGUMENT) => ctx.log_info("CRYPT-FAIL-INVALID"),
+            Err(Status::NOT_FOUND) => ctx.log_info("CRYPT-FAIL-NOTFOUND"),
+            Err(_) => ctx.log_info("CRYPT-FAIL-OTHER"),
         }
         Ok(())
     }
