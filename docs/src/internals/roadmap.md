@@ -298,6 +298,11 @@ Real plugins, typed hooks, and a stable ABI line.
 ### Work
 
 - [ ] Migrate two real Lilu plugins (one graphics/audio, one simpler) to the SDK.
+      First migration done: CryptexFixup kernel-space half
+      (`examples/rilu-plugin-cryptexfixup`, APFS `_authenticate_root_hash`
+      return-0 patch, guest-proven `CRYPT-PATCHED` via the text-patch
+      path). Userspace half deferred to the ABI 1.1 user patcher (M3b);
+      AVX2 early-out has no SDK v1 CPU-feature API (documented deltas).
 - [ ] ABI 1.1 groundwork first (user-patch tables, `on_process_exec`, compatibility tests),
       then the typed hook API for a curated set of kernel functions (design + ADR).
       Order matters: hooks land on a proven minor-bump path, not the other way round.
@@ -312,8 +317,9 @@ Real plugins, typed hooks, and a stable ABI line.
 Status 2026-12-10 (groundwork): ADR-0014 proposes typed hooks (spike-gated);
 ABI compatibility rejection tests cover future-minor/major descriptors;
 `rilu-host migrate-lilu` diffs Lilu vs Rilu import surfaces; reusable
-`plugin-ci.yml` template added. Real plugin migrations and the VM matrix
-remain DUT-gated.
+`plugin-ci.yml` template added. First migration (CryptexFixup kernel
+half) is guest-proven; second (graphics/audio) plugin remains. VM matrix
+is green on 12/13/14/15/26 (see M4).
 
 - At least two real plugins are maintained against Rilu and pass the VM tests.
 - ABI 1.1 is backward compatible with 1.0.
