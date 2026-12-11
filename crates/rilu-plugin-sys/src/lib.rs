@@ -379,6 +379,7 @@ fn hp_log(tag: &[u8], n: usize) {
 /// the caller's `[rsp+8]`).
 #[allow(clippy::too_many_arguments)] // mirrors target signature + shim args
 #[allow(unreachable_code)] // HP diag direct-call bisect above the full shim body
+#[allow(unused_variables)] // diag bisect returns before user_arg use
 extern "C" fn shim_cs_validate_page(
     orig: usize,
     slot: usize,
@@ -390,7 +391,7 @@ extern "C" fn shim_cs_validate_page(
     tainted: *mut i32,
     nx: *mut i32,
 ) {
-    let (cb_addr, _user_arg) = match (HOOK_SLOT_CB.get(slot), HOOK_SLOT_ARG.get(slot)) {
+    let (cb_addr, user_arg) = match (HOOK_SLOT_CB.get(slot), HOOK_SLOT_ARG.get(slot)) {
         (Some(cb), Some(a)) => (
             cb.load(core::sync::atomic::Ordering::Acquire),
             a.load(core::sync::atomic::Ordering::Acquire),
@@ -478,7 +479,7 @@ extern "C" fn shim_cs_validate_page(
     if diag_n <= 3000 {
         hp_log(b"HP-CB ", diag_n);
     }
-    let edits = cb(_user_arg, &orig_fn, path, page, validated, tainted, nx);
+    let edits = cb(user_arg, &orig_fn, path, page, validated, tainted, nx);
     if diag_n <= 3000 {
         hp_log(b"HP-DONE ", diag_n);
     }
