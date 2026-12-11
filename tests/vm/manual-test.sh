@@ -94,7 +94,7 @@ wait "$QEMU_PID" 2>/dev/null || true
 # exited (a framebuffer OCR hit alone is NOT a pass: the harness must
 # not green-light an incomplete proof).
 proof=1
-for marker in RILU-PHASEA-OK RILU-EXECMEM-OK PLUGIN-REVERTED PLUGIN-FILEREAD-OK; do
+for marker in RILU-PHASEA-OK RILU-EXECMEM-OK RILU-HOOKSYM-OK PLUGIN-REVERTED PLUGIN-FILEREAD-OK; do
     grep -q "$marker" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 done
 grep -qx "PLUGIN-FILEREAD-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0

@@ -9,6 +9,10 @@
 //! slot indices are experiment E6 and remain VM-gated. The kext contains
 //! no C/C++ source; `rilu-murky::cpp` calls through these declarations.
 //!
+//! Hook entries (ADR-0014 precondition 2) name curated kernel-function
+//! targets resolved from the kernel symtab at runtime; they are exempt
+//! from the golden-import check and emitted as symbol/signature consts.
+//!
 //! Usage: rilu-cpp-abi-gen [--manifest F] [--golden F] --out F | --check
 
 #![allow(clippy::print_stdout)]
@@ -49,6 +53,12 @@ fn parse_manifest(text: &str) -> Result<Vec<Entry>, String> {
         if kind == "direct" && signature.is_empty() {
             return Err(format!(
                 "manifest line {}: direct entry needs a signature",
+                n + 1
+            ));
+        }
+        if kind == "hook" && signature.is_empty() {
+            return Err(format!(
+                "manifest line {}: hook entry needs a signature id",
                 n + 1
             ));
         }
@@ -121,11 +131,34 @@ fn generate_raw(entries: &[Entry]) -> String {
         ));
     }
     out.push_str("}\n\n");
-    for e in entries {
+    for e in entries.iter().filter(|e| e.kind != "hook") {
         let const_name = e.rust_name.to_ascii_uppercase();
         out.push_str(&format!(
             "/// `{}` ({}).\npub const {const_name}_MANGLED: &str = \"{}\";\n\n",
             e.mangled, e.kind, e.mangled
+        ));
+    }
+    let hooks: Vec<&Entry> = entries.iter().filter(|e| e.kind == "hook").collect();
+    if !hooks.is_empty() {
+        out.push_str("// Hook registry (ADR-0014 precondition 2): curated runtime-resolved\n");
+        out.push_str("// kernel-function targets in hook-id order. Signatures are\n");
+        out.push_str("// verified against Lilu's FunctionCast declarations; presence in\n");
+        out.push_str("// the kernel symtab is guest-proven at Phase A (RILU-HOOKSYM-OK).\n");
+        for e in &hooks {
+            let const_name = e.rust_name.to_ascii_uppercase();
+            out.push_str(&format!(
+                "/// Hook `{}` (`{}`) signature `{}`.\npub const HOOK_{const_name}_SYMBOL: &str = \"{}\";\n",
+                e.rust_name, e.mangled, e.signature, e.mangled
+            ));
+            out.push_str(&format!(
+                "pub const HOOK_{const_name}_SIG: &str = \"{}\";\n\n",
+                e.signature
+            ));
+        }
+        let symbols: Vec<String> = hooks.iter().map(|e| format!("\"{}\"", e.mangled)).collect();
+        out.push_str(&format!(
+            "/// All curated hook target symbols, in hook-id order.\npub const HOOK_TARGET_SYMBOLS: &[&str] = &[{}];\n",
+            symbols.join(", ")
         ));
     }
     out
@@ -172,6 +205,12 @@ fn run() -> Result<ExitCode, String> {
     let undefined = golden_undefined(&golden_path)?;
     let mut missing = Vec::new();
     for e in &entries {
+        // Hook targets are runtime-resolved kernel symbols, not linked
+        // imports: golden-set membership does not apply (guest Phase-A
+        // resolution is their existence proof, ADR-0014 precondition 2).
+        if e.kind == "hook" {
+            continue;
+        }
         if !undefined.contains(&e.mangled) && !undefined.contains(&format!("_{}", e.mangled)) {
             missing.push(e.mangled.clone());
         }
