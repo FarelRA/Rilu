@@ -428,6 +428,11 @@ fn build_kext(opts: &Opts) -> Result<ExitCode, String> {
 /// Skips the `/` symbol-index and `//` long-name string-table members.
 /// Member names are reduced to their file name before writing.
 fn extract_ar_members(archive: &Path, outdir: &Path) -> Result<(), String> {
+    // Clean slate: plugin builds share dist/plugin-objects, and stale
+    // objects from a previous plugin link as duplicate symbols.
+    if outdir.exists() {
+        std::fs::remove_dir_all(outdir).map_err(|e| format!("clean {}: {e}", outdir.display()))?;
+    }
     let data = std::fs::read(archive).map_err(|e| format!("read {}: {e}", archive.display()))?;
     if !data.starts_with(b"!<arch>\n") {
         return Err(format!("{} is not an ar archive", archive.display()));
