@@ -90,10 +90,24 @@ pub enum PatchKind {
 pub enum RecordState {
     /// Staged but not yet committed (no memory written).
     Staged,
+    /// Commit in progress (snapshot taken; rendezvous/write may be
+    /// running outside the caller's lock). Blocks overlapping stages.
+    Committing,
     /// Committed and live.
     Live,
     /// Reverted; bytes restored.
     Reverted,
+}
+
+/// Snapshot taken by [`Journal::begin_commit`] for lock-free commit work.
+#[derive(Debug, Clone)]
+pub struct CommitSnapshot<A: Allocator> {
+    /// Target address.
+    pub addr: u64,
+    /// Expected current bytes (TOCTOU-checked at write time).
+    pub expected: Vec<u8, A>,
+    /// Replacement bytes to write.
+    pub replacement: Vec<u8, A>,
 }
 
 /// One journaled patch.
@@ -240,8 +254,10 @@ impl<A: Allocator + Clone> Journal<A> {
             return Err(Status::INVALID_ARGUMENT);
         }
         for rec in &self.records {
-            if matches!(rec.state, RecordState::Live | RecordState::Staged)
-                && Self::ranges_overlap(addr, expected.len(), rec.addr, rec.expected.len())
+            if matches!(
+                rec.state,
+                RecordState::Live | RecordState::Staged | RecordState::Committing
+            ) && Self::ranges_overlap(addr, expected.len(), rec.addr, rec.expected.len())
             {
                 return Err(Status::INVALID_ARGUMENT);
             }
@@ -305,23 +321,17 @@ impl<A: Allocator + Clone> Journal<A> {
             .ok_or(Status::NOT_FOUND)
     }
 
-    /// Commit a staged patch. Text patches require a working rendezvous
-    /// (`rendezvous` must be `Some`); without one they fail `UNSUPPORTED`
-    /// before any write. TOCTOU: expected bytes are re-read immediately
-    /// before writing (inside the quiesce for text).
+    /// Begin a commit: validate the record is staged, snapshot
+    /// (addr, expected, replacement), and mark it `Committing` so
+    /// overlapping stages are blocked while the caller performs the
+    /// rendezvous/write outside any lock. Pair with
+    /// [`Journal::finish_commit`] (success) or
+    /// [`Journal::abort_commit`]/`fail_commit` (failure).
     ///
     /// # Errors
-    /// `NOT_FOUND` unknown id, `INVALID_ARGUMENT` not staged or already
-    /// committed, `MISMATCH` expected bytes changed under us,
-    /// `UNSUPPORTED` text rendezvous unavailable, `NO_MEMORY`, or the
-    /// memory backend's status.
-    pub fn commit<M: MemoryAccess>(
-        &mut self,
-        id: u32,
-        mem: &M,
-        is_text: bool,
-        rendezvous: Option<&dyn TextRendezvous>,
-    ) -> Result<(), Status> {
+    /// `NOT_FOUND` unknown id, `INVALID_ARGUMENT` not staged,
+    /// `NO_MEMORY` on snapshot allocation failure.
+    pub fn begin_commit(&mut self, id: u32) -> Result<CommitSnapshot<A>, Status> {
         let idx = self
             .records
             .iter()
@@ -338,38 +348,116 @@ impl<A: Allocator + Clone> Journal<A> {
                 self.clone_bytes(&rec.replacement)?,
             )
         };
-        // Clone cost is bounded (<= 4096 bytes) and keeps borrow rules simple;
-        // the clones drop at end of commit.
-        let mut guard: Option<Box<dyn RendezvousGuard + '_>> = None;
-        if is_text {
-            let rz = rendezvous.ok_or(Status::UNSUPPORTED)?;
-            guard = Some(rz.quiesce()?);
+        let rec = self.record_mut(id)?;
+        rec.state = RecordState::Committing;
+        Ok(CommitSnapshot {
+            addr,
+            expected,
+            replacement,
+        })
+    }
+
+    /// Finish a begun commit: bump the generation and mark live.
+    ///
+    /// # Errors
+    /// `NOT_FOUND` unknown id, `INVALID_ARGUMENT` not committing.
+    pub fn finish_commit(&mut self, id: u32) -> Result<(), Status> {
+        {
+            let rec = self.record_mut(id)?;
+            if !matches!(rec.state, RecordState::Committing) {
+                return Err(Status::INVALID_ARGUMENT);
+            }
         }
-        let mut current: Vec<u8, A> = Vec::new_in(self.alloc.clone());
-        current
-            .try_reserve_exact(expected.len())
-            .map_err(|_| Status::NO_MEMORY)?;
-        current.resize(expected.len(), 0);
-        mem.read_bytes(addr, &mut current)?;
-        if current.as_slice() != expected.as_slice() {
-            return Err(Status::MISMATCH);
-        }
-        mem.write_bytes(addr, &replacement)?;
-        // Verify the write landed (partial-write detection).
-        mem.read_bytes(addr, &mut current)?;
-        if current.as_slice() != replacement.as_slice() {
-            return Err(Status::IO);
-        }
-        if let Some(g) = guard.as_mut() {
-            g.release();
-        }
-        drop(guard);
         self.generation = self.generation.wrapping_add(1).max(1);
         let generation = self.generation;
         let rec = self.record_mut(id)?;
         rec.generation = generation;
         rec.state = RecordState::Live;
         Ok(())
+    }
+
+    /// Abort a begun (or staged) commit: drop the record entirely.
+    /// Use after a failed write attempt whose bytes never landed or
+    /// whose expected-check failed before any write.
+    ///
+    /// # Errors
+    /// `NOT_FOUND` unknown id, `INVALID_ARGUMENT` record already live.
+    pub fn abort_commit(&mut self, id: u32) -> Result<(), Status> {
+        let idx = self
+            .records
+            .iter()
+            .position(|r| r.id == id)
+            .ok_or(Status::NOT_FOUND)?;
+        let rec = self.records.get(idx).ok_or(Status::NOT_FOUND)?;
+        if !matches!(rec.state, RecordState::Committing | RecordState::Staged) {
+            return Err(Status::INVALID_ARGUMENT);
+        }
+        self.records.remove(idx);
+        Ok(())
+    }
+
+    fn fail_commit(&mut self, id: u32) -> Result<(), Status> {
+        let rec = self.record_mut(id)?;
+        if matches!(rec.state, RecordState::Committing) {
+            rec.state = RecordState::Staged;
+        }
+        Ok(())
+    }
+
+    /// Commit a staged patch. Text patches require a working rendezvous
+    /// (`rendezvous` must be `Some`); without one they fail `UNSUPPORTED`
+    /// before any write. TOCTOU: expected bytes are re-read immediately
+    /// before writing (inside the quiesce for text).
+    ///
+    /// # Errors
+    /// `NOT_FOUND` unknown id, `INVALID_ARGUMENT` not staged or already
+    /// committed, `MISMATCH` expected bytes changed under us,
+    /// `UNSUPPORTED` text rendezvous unavailable, `NO_MEMORY`, or the
+    /// memory backend's status. On error the record returns to
+    /// `Staged` (retryable), matching prior semantics.
+    pub fn commit<M: MemoryAccess>(
+        &mut self,
+        id: u32,
+        mem: &M,
+        is_text: bool,
+        rendezvous: Option<&dyn TextRendezvous>,
+    ) -> Result<(), Status> {
+        let snapshot = self.begin_commit(id)?;
+        let (addr, expected, replacement) =
+            (snapshot.addr, snapshot.expected, snapshot.replacement);
+        let outcome = (|mem: &M| -> Result<(), Status> {
+            let mut guard: Option<Box<dyn RendezvousGuard + '_>> = None;
+            if is_text {
+                let rz = rendezvous.ok_or(Status::UNSUPPORTED)?;
+                guard = Some(rz.quiesce()?);
+            }
+            let mut current: Vec<u8, A> = Vec::new_in(self.alloc.clone());
+            current
+                .try_reserve_exact(expected.len())
+                .map_err(|_| Status::NO_MEMORY)?;
+            current.resize(expected.len(), 0);
+            mem.read_bytes(addr, &mut current)?;
+            if current.as_slice() != expected.as_slice() {
+                return Err(Status::MISMATCH);
+            }
+            mem.write_bytes(addr, &replacement)?;
+            mem.read_bytes(addr, &mut current)?;
+            if current.as_slice() != replacement.as_slice() {
+                return Err(Status::IO);
+            }
+            if let Some(g) = guard.as_mut() {
+                g.release();
+            }
+            drop(guard);
+            Ok(())
+        })(mem);
+        match outcome {
+            Ok(()) => self.finish_commit(id),
+            Err(e) => {
+                let _ = self.fail_commit(id);
+                Err(e)
+            }
+        }
     }
 
     /// Revert one live patch, verifying current bytes still match the
