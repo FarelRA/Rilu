@@ -480,8 +480,8 @@ extern "C" fn shim_cs_validate_page(
     }
     // SAFETY: per trampoline contract above.
     unsafe { orig_target(vp, pager, offset, data, validated, tainted, nx) };
-    if diag_n >= 700 {
-        // DIAG: read back out-params + first data word after orig.
+    {
+        // DIAG: read back out-params + first data word after orig (anomaly-only log).
         let (v, t, n) = if validated.is_null() || tainted.is_null() || nx.is_null() {
             (0, 0, 0)
         } else {
@@ -496,15 +496,18 @@ extern "C" fn shim_cs_validate_page(
             // read_unaligned tolerates any alignment.
             unsafe { core::ptr::read_unaligned(data.cast::<u32>()) }
         };
-        hp_log_args(
-            usize::try_from(i64::from(v)).unwrap_or(0),
-            usize::try_from(i64::from(t)).unwrap_or(0),
-            usize::try_from(i64::from(n)).unwrap_or(0),
-            usize::try_from(u64::from(dw)).unwrap_or(0),
-            0,
-            0,
-            0,
-        );
+        if t != 0 || v == 0 || offset == 0 {
+            rilu_murky::serial_write(b"HP-ANOM ");
+            hp_log_args(
+                usize::try_from(i64::from(v)).unwrap_or(0),
+                usize::try_from(i64::from(t)).unwrap_or(0),
+                usize::try_from(i64::from(n)).unwrap_or(0),
+                usize::try_from(u64::from(dw)).unwrap_or(0),
+                usize::try_from(offset).unwrap_or(0),
+                diag_n,
+                0,
+            );
+        }
     }
     if diag_n <= 3000 {
         hp_log(b"HP-DIRECTDONE ", diag_n);
