@@ -41,6 +41,9 @@ _gPEEFIRuntimeServices
 # (iokit/IOKit/IORegistryEntry.h; slots measured in golden Lilu disasm)
 __ZN15IORegistryEntry8fromPathEPKcPK15IORegistryPlanePcPiPS_
 __ZN6OSData9withBytesEPKvj
+__ZN8OSString11withCStringEPKc
+__ZN8OSNumber10withNumberEyj
+__ZN9OSBoolean11withBooleanEb
 _gIOServicePlane
 _gIODTPlane
 # File backend (M3): bsd/sys/vnode.h + bsd/sys/uio.h + bsd/vfs/kpi_vfs.c
