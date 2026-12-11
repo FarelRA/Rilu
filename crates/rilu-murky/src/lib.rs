@@ -845,7 +845,7 @@ pub fn alloc_exec_page() -> Result<core::ptr::NonNull<u8>, rilu_abi::Status> {
     core::ptr::NonNull::new(addr as *mut u8).ok_or(Status::IO)
 }
 
-/// Set protections on an exec page (`prot`: VM_PROT bits 1=R,2=W,4=X;
+/// Set protections on an exec page (`prot`: `VM_PROT` bits 1=R,2=W,4=X;
 /// `set_maximum`=0). Thread context only.
 ///
 /// # Errors
@@ -919,7 +919,6 @@ pub fn build_trampoline(
     }
     #[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
     {
-        use rilu_abi::Status;
         let page = alloc_exec_page()?;
         let (img, layout) = match rilu_pristine::trampoline::build_trampoline_image(
             prologue_copy,
