@@ -219,6 +219,11 @@ impl Example {
                 }
                 Err(_) => ctx.log_info("PLUGIN-NVB-ABSENT"),
             }
+            let mut d = [0u8; 16];
+            match ctx.boot_arg("rilunvram", &mut d) {
+                Ok(_) => ctx.log_info("PLUGIN-NVB-DOTLESS"),
+                Err(_) => ctx.log_info("PLUGIN-NVB-DOTLESS-ABSENT"),
+            }
             let mut k = [0u8; 16];
             match ctx.boot_arg("keepsyms", &mut k) {
                 Ok(n) => {
