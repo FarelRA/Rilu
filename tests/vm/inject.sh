@@ -78,7 +78,7 @@ if mode != "config-only" and not any(e.get("BundlePath") == "Rilu.kext" for e in
         "Enabled": enabled,
         "ExecutablePath": "Contents/MacOS/Rilu",
         "MaxKernel": "",
-        "MinKernel": "25.0.0",
+        "MinKernel": os.environ.get("RILU_MIN_KERNEL", "25.0.0"),
         "PlistPath": "Contents/Info.plist",
     })
 import os as _os
@@ -92,7 +92,7 @@ for _extra in [x for x in _os.environ.get("EXTRA_KEXTS", "").split(",") if x.str
             "Enabled": True,
             "ExecutablePath": f"Contents/MacOS/{_bundle.removesuffix('.kext')}",
             "MaxKernel": "",
-            "MinKernel": "25.0.0",
+            "MinKernel": os.environ.get("RILU_MIN_KERNEL", "25.0.0"),
             "PlistPath": "Contents/Info.plist",
         })
 # Write boot-args into whichever GUID dict already carries it in the
