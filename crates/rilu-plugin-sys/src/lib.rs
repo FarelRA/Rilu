@@ -519,8 +519,9 @@ extern "C" fn shim_cs_validate_page(
     // (cs_validate_page contract; RestrictEvents mutates the same
     // range via findAndReplace). The slice is handed to the author
     // callback, which may call orig (same pointer) and edit bytes.
-    let page: &mut [u8] = unsafe { core::slice::from_raw_parts_mut(data, CS_PAGE_SIZE) };
+    let page: &mut [u8] = unsafe { core::slice::from_raw_parts_mut(data, 0) }; // DIAG9 zero-len
     // DIAG8: preset outs; orig closure is a no-op (skip trampoline).
+    let _ = CS_PAGE_SIZE;
     if !validated.is_null() {
         // SAFETY: diag preset of the target's own out-param.
         unsafe { *validated = 15 };
@@ -541,7 +542,7 @@ extern "C" fn shim_cs_validate_page(
         unsafe {
             core::mem::transmute::<usize, rilu_plugin::CsValidatePageCallback>(cb_addr)
         };
-    let edits = cb(user_arg, &orig_fn, path, page, validated, tainted, nx);
+    let edits = cb(user_arg, &orig_fn, "", page, validated, tainted, nx); // DIAG9 empty path
     if edits > 0 && !HOOKPAGE_EDITED.swap(true, core::sync::atomic::Ordering::AcqRel) {
         rilu_murky::serial_write(b"HOOKPAGE-PATCHED\n");
     }
