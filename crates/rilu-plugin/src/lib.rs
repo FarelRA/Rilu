@@ -321,7 +321,55 @@ pub trait HostBackend {
     /// # Errors
     /// `UNSUPPORTED` without `FILE_READ`, `NOT_FOUND`, `INVALID_ARGUMENT`.
     fn file_read(&self, token: u32, path: &str, out: &mut [u8]) -> Result<usize>;
+    /// Create a disabled hook for curated registry id `hook_id`.
+    /// `callback`/`arg` are raw addresses (SDK layer converts typed
+    /// callbacks before this point). Returns the hook handle.
+    /// # Errors
+    /// `UNSUPPORTED` without `KERNEL_PATCH`, `INVALID_ARGUMENT`
+    /// unknown hook id / unsuitable prologue, `NOT_FOUND` target.
+    fn hook_create(&self, token: u32, hook_id: u32, callback: usize, arg: usize) -> Result<u32>;
+    /// Enable a hook (install detour).
+    /// # Errors
+    /// `UNSUPPORTED` without `KERNEL_PATCH`, `NOT_FOUND` handle.
+    fn hook_enable(&self, token: u32, handle: u32) -> Result<()>;
+    /// Disable a hook (restore entry; trampoline retained).
+    /// # Errors
+    /// `UNSUPPORTED` without `KERNEL_PATCH`, `NOT_FOUND` handle.
+    fn hook_disable(&self, token: u32, handle: u32) -> Result<()>;
+    /// Remove a hook (disable + free trampoline + drop record).
+    /// # Errors
+    /// `UNSUPPORTED` without `KERNEL_PATCH`, `NOT_FOUND` handle.
+    fn hook_remove(&self, token: u32, handle: u32) -> Result<()>;
 }
+
+/// Opaque hook handle returned by [`Context::hook_cs_validate_range`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HookHandle(pub u32);
+
+/// Curated hook registry ids (host manifest order, ADR-0014).
+pub const HOOK_CS_VALIDATE_RANGE: u32 = 0;
+/// See [`HOOK_CS_VALIDATE_RANGE`].
+pub const HOOK_CS_VALIDATE_PAGE: u32 = 1;
+
+/// Call-original handle for `cs_validate_range` hooks: invoking it
+/// runs the relocated original prologue + jump back to the target.
+pub type CsValidateRangeOrig<'a> = &'a dyn Fn(usize, usize, u64, usize, usize, *mut u32) -> u32;
+
+/// Typed `cs_validate_range` hook callback (author-safe): receives
+/// the call-original handle plus the target's original arguments
+/// (`blobs, pager, offset, data, size, tainted`) and returns the
+/// value to hand back to the target's caller (0 = success, kernel
+/// `boolean_t`).
+pub type CsValidateRangeCallback = fn(
+    arg: usize,
+    orig: CsValidateRangeOrig<'_>,
+    blobs: usize,
+    pager: usize,
+    offset: u64,
+    data: usize,
+    size: usize,
+    tainted: *mut u32,
+) -> u32;
 
 /// Plugin-facing context. Valid for one callback invocation.
 pub struct Context<'a> {
@@ -476,6 +524,47 @@ impl<'a> Context<'a> {
     pub fn nvram_set(&self, name: &str, value: &[u8]) -> Result<()> {
         self.backend.nvram_set(self.token, name, value)
     }
+
+    /// Create (disabled) a `cs_validate_range` hook with a typed
+    /// callback. Enable it with [`Context::hook_enable`].
+    /// # Errors
+    /// `UNSUPPORTED` without `KERNEL_PATCH`, `INVALID_ARGUMENT` when
+    /// the target prologue cannot be relocated verbatim.
+    #[allow(clippy::as_conversions)] // fn ptr -> usize is the ABI-native form
+    pub fn hook_cs_validate_range(
+        &self,
+        callback: CsValidateRangeCallback,
+        arg: usize,
+    ) -> Result<HookHandle> {
+        let handle = self.backend.hook_create(
+            self.token,
+            HOOK_CS_VALIDATE_RANGE,
+            callback as *const () as usize,
+            arg,
+        )?;
+        Ok(HookHandle(handle))
+    }
+
+    /// Enable a hook by handle (see `hook_cs_validate_range`).
+    /// # Errors
+    /// `UNSUPPORTED` without `KERNEL_PATCH`, `NOT_FOUND` handle.
+    pub fn hook_enable(&self, handle: HookHandle) -> Result<()> {
+        self.backend.hook_enable(self.token, handle.0)
+    }
+
+    /// Disable a hook by handle (entry restored, trampoline kept).
+    /// # Errors
+    /// `UNSUPPORTED` without `KERNEL_PATCH`, `NOT_FOUND` handle.
+    pub fn hook_disable(&self, handle: HookHandle) -> Result<()> {
+        self.backend.hook_disable(self.token, handle.0)
+    }
+
+    /// Remove a hook by handle (disable + free trampoline).
+    /// # Errors
+    /// `UNSUPPORTED` without `KERNEL_PATCH`, `NOT_FOUND` handle.
+    pub fn hook_remove(&self, handle: HookHandle) -> Result<()> {
+        self.backend.hook_remove(self.token, handle.0)
+    }
 }
 
 /// The plugin trait. Implement with `#[rilu_plugin(...)]` on the impl
@@ -528,7 +617,8 @@ pub trait Plugin: Sized {
 pub mod prelude {
     pub use super::rilu_plugin;
     pub use super::{
-        Context, KextId, KextInfo, Patch, PatchId, Plugin, PluginMeta, PluginToken, ProcessEvent,
-        Result, Status, SymbolId,
+        Context, CsValidateRangeCallback, CsValidateRangeOrig, HOOK_CS_VALIDATE_PAGE,
+        HOOK_CS_VALIDATE_RANGE, HookHandle, KextId, KextInfo, Patch, PatchId, Plugin, PluginMeta,
+        PluginToken, ProcessEvent, Result, Status, SymbolId,
     };
 }

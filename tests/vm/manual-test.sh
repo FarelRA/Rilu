@@ -117,6 +117,9 @@ grep -qE "PLUGIN-EFI-(OK|BIG)" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "PLUGIN-EFI-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # M5 migration: CryptexFixup APFS text patch applied (rendezvous path).
 grep -qx "CRYPT-PATCHED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# Typed hook (ADR-0014): armed + fired with call-original in guest.
+grep -qx "PLUGIN-HOOK-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+grep -qx "HOOK-FIRED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # Live post-registration delivery: AppleGraphicsControl loads late
 # (after both registrations); its identifier line must appear after
 # the first PLUGIN-REGISTERED line (polling listener, not snapshot).
