@@ -52,3 +52,18 @@ pub const OSOBJECT_RETAIN_MANGLED: &str = "_ZNK8OSObject6retainEv";
 
 /// `_ZN8OSObject4freeEv` (virtual).
 pub const OSOBJECT_FREE_MANGLED: &str = "_ZN8OSObject4freeEv";
+
+// Hook registry (ADR-0014 precondition 2): curated runtime-resolved
+// kernel-function targets in hook-id order. Signatures are
+// verified against Lilu's FunctionCast declarations; presence in
+// the kernel symtab is guest-proven at Phase A (RILU-HOOKSYM-OK).
+/// Hook `cs_validate_range` (`_cs_validate_range`) signature `cs_validate_range`.
+pub const HOOK_CS_VALIDATE_RANGE_SYMBOL: &str = "_cs_validate_range";
+pub const HOOK_CS_VALIDATE_RANGE_SIG: &str = "cs_validate_range";
+
+/// Hook `cs_validate_page` (`_cs_validate_page`) signature `cs_validate_page`.
+pub const HOOK_CS_VALIDATE_PAGE_SYMBOL: &str = "_cs_validate_page";
+pub const HOOK_CS_VALIDATE_PAGE_SIG: &str = "cs_validate_page";
+
+/// All curated hook target symbols, in hook-id order.
+pub const HOOK_TARGET_SYMBOLS: &[&str] = &["_cs_validate_range", "_cs_validate_page"];

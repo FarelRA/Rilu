@@ -182,6 +182,17 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
         }
         Err(_) => rilu_murky::serial_write(b"RILU-SYMBOL-FAIL\n"),
     }
+    // ADR-0014 precondition 2: every curated hook target must resolve
+    // in the running kernel's symtab (guest existence proof).
+    let hooks_ok = rilu_murky::cpp_manifest::HOOK_TARGET_SYMBOLS
+        .iter()
+        .all(|name| table.resolve(&img, &[*name]).is_ok());
+    if hooks_ok {
+        rilu_murky::serial_write(b"RILU-HOOKSYM-OK\n");
+    } else {
+        rilu_murky::serial_write(b"RILU-HOOKSYM-FAIL\n");
+        rilu_murky::log_str(1, "rilu: curated hook symbol missing in kernel symtab");
+    }
     if phasea_limit() <= 2 {
         rilu_murky::log_str(2, "rilu: phase A limited (no kext enumeration)");
         with_host(|state: &mut HostState| {
