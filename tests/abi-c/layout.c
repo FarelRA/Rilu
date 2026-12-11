@@ -101,6 +101,7 @@ typedef struct efi_api_v1 { uint32_t size; abi_version abi; void *get_variable; 
 typedef struct nvram_api_v1 { uint32_t size; abi_version abi; void *get; void *set; } nvram_api_v1;
 typedef struct file_api_v1 { uint32_t size; abi_version abi; void *read; } file_api_v1;
 typedef struct boot_api_v1 { uint32_t size; abi_version abi; void *get; } boot_api_v1;
+typedef struct hook_api_v1 { uint32_t size; abi_version abi; void *create; void *enable; void *disable; void *remove; } hook_api_v1;
 
 typedef struct host_api_v1 {
     uint32_t size;
@@ -121,10 +122,13 @@ typedef struct host_api_v1 {
     const nvram_api_v1 *nvram;
     const file_api_v1 *files;
     const boot_api_v1 *boot;
+    const hook_api_v1 *hooks;
 } host_api_v1;
 
 #define P(T) printf(#T "_size=%zu\n", sizeof(T))
-_Static_assert(sizeof(host_api_v1) == 144, "host_api_v1 size");
+_Static_assert(sizeof(host_api_v1) == 152, "host_api_v1 size");
+_Static_assert(sizeof(hook_api_v1) == 40, "hook_api_v1 size");
+_Static_assert(offsetof(host_api_v1, hooks) == 144, "host_api_v1 hooks offset");
 _Static_assert(offsetof(host_api_v1, boot) == 136, "host_api_v1 boot offset");
 _Static_assert(sizeof(plugin_descriptor_v1) == 184, "descriptor size");
 _Static_assert(sizeof(kext_info_v1) == 80, "kext_info_v1 size");
@@ -141,13 +145,14 @@ int main(void) {
     P(patch_request_v1); P(user_patch_request_v1);
     P(capability_api_v1); P(kernel_api_v1); P(symbol_api_v1); P(patch_api_v1);
     P(kext_api_v1); P(user_api_v1); P(device_api_v1); P(efi_api_v1);
-    P(nvram_api_v1); P(file_api_v1); P(boot_api_v1);
-    printf("host_offsets build_id=%zu log=%zu reg=%zu unreg=%zu capabilities=%zu kernel=%zu symbols=%zu patches=%zu kexts=%zu user=%zu device=%zu efi=%zu nvram=%zu files=%zu boot=%zu\n",
+    P(nvram_api_v1); P(file_api_v1); P(boot_api_v1); P(hook_api_v1);
+    printf("host_offsets build_id=%zu log=%zu reg=%zu unreg=%zu capabilities=%zu kernel=%zu symbols=%zu patches=%zu kexts=%zu user=%zu device=%zu efi=%zu nvram=%zu files=%zu boot=%zu hooks=%zu\n",
         offsetof(host_api_v1, build_id), offsetof(host_api_v1, log), offsetof(host_api_v1, reg),
         offsetof(host_api_v1, unreg), offsetof(host_api_v1, capabilities), offsetof(host_api_v1, kernel),
         offsetof(host_api_v1, symbols), offsetof(host_api_v1, patches), offsetof(host_api_v1, kexts),
         offsetof(host_api_v1, user), offsetof(host_api_v1, device), offsetof(host_api_v1, efi),
-        offsetof(host_api_v1, nvram), offsetof(host_api_v1, files), offsetof(host_api_v1, boot));
+        offsetof(host_api_v1, nvram), offsetof(host_api_v1, files), offsetof(host_api_v1, boot),
+        offsetof(host_api_v1, hooks));
     printf("descriptor_offsets capabilities=%zu min_host=%zu min_macos=%zu run_modes=%zu identifier=%zu dependencies=%zu disable_args=%zu callbacks=%zu\n",
         offsetof(plugin_descriptor_v1, capabilities), offsetof(plugin_descriptor_v1, min_host),
         offsetof(plugin_descriptor_v1, min_macos), offsetof(plugin_descriptor_v1, run_modes),

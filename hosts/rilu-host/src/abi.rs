@@ -420,6 +420,20 @@ fn types() -> Vec<Ty> {
                 ("nvram", offset_of!(HostApiV1, nvram)),
                 ("files", offset_of!(HostApiV1, files)),
                 ("boot", offset_of!(HostApiV1, boot)),
+                ("hooks", offset_of!(HostApiV1, hooks)),
+            ],
+        },
+        Ty {
+            name: "HookApiV1",
+            size: size_of::<HookApiV1>(),
+            align: align_of::<HookApiV1>(),
+            fields: &[
+                ("size", offset_of!(HookApiV1, size)),
+                ("abi", offset_of!(HookApiV1, abi)),
+                ("create", offset_of!(HookApiV1, create)),
+                ("enable", offset_of!(HookApiV1, enable)),
+                ("disable", offset_of!(HookApiV1, disable)),
+                ("remove", offset_of!(HookApiV1, remove)),
             ],
         },
     ]
@@ -486,6 +500,7 @@ pub fn print_lines() -> String {
         ("nvram_api_v1_size", size_of::<NvramApiV1>()),
         ("file_api_v1_size", size_of::<FileApiV1>()),
         ("boot_api_v1_size", size_of::<BootApiV1>()),
+        ("hook_api_v1_size", size_of::<HookApiV1>()),
     ];
     for (name, size) in sizes {
         out.push_str(&format!("{name}_size={size}\n"));
@@ -495,7 +510,7 @@ pub fn print_lines() -> String {
     let out = out.replace("_size_size=", "_size=");
     let mut out = out;
     out.push_str(&format!(
-        "host_offsets build_id={} log={} reg={} unreg={} capabilities={} kernel={} symbols={} patches={} kexts={} user={} device={} efi={} nvram={} files={} boot={}\n",
+        "host_offsets build_id={} log={} reg={} unreg={} capabilities={} kernel={} symbols={} patches={} kexts={} user={} device={} efi={} nvram={} files={} boot={} hooks={}\n",
         offset_of!(HostApiV1, build_id),
         offset_of!(HostApiV1, log),
         offset_of!(HostApiV1, register),
@@ -511,6 +526,7 @@ pub fn print_lines() -> String {
         offset_of!(HostApiV1, nvram),
         offset_of!(HostApiV1, files),
         offset_of!(HostApiV1, boot),
+        offset_of!(HostApiV1, hooks),
     ));
     out.push_str(&format!(
         "descriptor_offsets capabilities={} min_host={} min_macos={} run_modes={} identifier={} dependencies={} disable_args={} callbacks={}\n",
@@ -551,7 +567,7 @@ mod tests {
     #[test]
     fn snapshot_contains_normative_sizes() {
         let snap = snapshot_json();
-        assert!(snap.contains("\"name\": \"HostApiV1\", \"size\": 144"));
+        assert!(snap.contains("\"name\": \"HostApiV1\", \"size\": 152"));
         assert!(snap.contains("\"name\": \"PluginDescriptorV1\", \"size\": 184"));
         assert!(snap.contains("\"name\": \"KextInfoV1\", \"size\": 80"));
         assert!(snap.contains("\"name\": \"SymbolApiV1\", \"size\": 40"));
@@ -560,7 +576,7 @@ mod tests {
     #[test]
     fn print_lines_match_c_oracle_shape() {
         let text = print_lines();
-        assert!(text.contains("host_api_v1_size=144\n"));
+        assert!(text.contains("host_api_v1_size=152\n"));
         assert!(text.contains("kext_dependency_v1_size=64\n"));
         assert!(text.contains("boot=136\n") || text.contains("boot=136"));
         assert!(!text.contains("_size_size="));

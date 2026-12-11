@@ -31,6 +31,8 @@ pub mod rtc;
 pub mod services;
 /// SHA-256 (FIPS 180-4) for UUID derivation and image hashing.
 pub mod sha256;
+/// Trampoline prologue planning for typed hooks (ADR-0014).
+pub mod trampoline;
 
 use rilu_abi::Status;
 

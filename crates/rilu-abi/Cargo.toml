@@ -15,3 +15,9 @@ default = []
 
 [lints]
 workspace = true
+
+# ABI append-only evolution (ADR-0010): HostApiV1 grows by appending
+# fields at minor bumps (hooks at 1.2); C-ABI consumers gate on `size`.
+# Exhaustive Rust literals are not a supported construction path.
+[package.metadata.cargo-semver-checks.lints]
+constructible_struct_adds_field = "allow"

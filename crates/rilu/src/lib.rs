@@ -670,6 +670,16 @@ pub static BOOT_API: rilu_abi::BootApiV1 = rilu_abi::BootApiV1 {
     abi: RILU_ABI_VERSION_CONST,
     get: Some(boot_get),
 };
+/// Hook sub-table (since 1.2). Service implementation lands with the
+/// trampoline builder; entries are `None` (→ `UNSUPPORTED`) until then.
+pub static HOOK_API: rilu_abi::HookApiV1 = rilu_abi::HookApiV1 {
+    size: 40,
+    abi: RILU_ABI_VERSION_CONST,
+    create: None,
+    enable: None,
+    disable: None,
+    remove: None,
+};
 
 /// ABI version re-exported for the table initializer.
 const RILU_ABI_VERSION_CONST: AbiVersion = AbiVersion {
@@ -686,7 +696,7 @@ const RILU_ABI_VERSION_CONST: AbiVersion = AbiVersion {
 // convention: nothing writes through this table after init.
 #[unsafe(link_section = "__DATA,__data")]
 pub static RILU_HOST_API_V1: SyncHostApi = SyncHostApi(HostApiV1 {
-    size: 144, // asserted == size_of::<HostApiV1>() in rilu-abi
+    size: 152, // asserted == size_of::<HostApiV1>() in rilu-abi (144 in 1.0, +hooks since 1.2)
     abi: RILU_ABI_VERSION_CONST,
     host_version: HOST_VERSION,
     build_id: StrRef {
@@ -707,6 +717,7 @@ pub static RILU_HOST_API_V1: SyncHostApi = SyncHostApi(HostApiV1 {
     nvram: core::ptr::addr_of!(NVRAM_API),
     files: core::ptr::addr_of!(FILE_API),
     boot: core::ptr::addr_of!(BOOT_API),
+    hooks: core::ptr::addr_of!(HOOK_API),
 });
 
 // ---- kmod_info ----------------------------------------------------------------

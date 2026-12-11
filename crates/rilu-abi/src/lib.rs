@@ -18,7 +18,7 @@
 /// imports `RILU_HOST_API_V2`, which a v1 host does not export).
 pub const RILU_ABI_MAJOR: u16 = 1;
 /// ABI minor version. Append-only within 1.x.
-pub const RILU_ABI_MINOR: u16 = 0;
+pub const RILU_ABI_MINOR: u16 = 2;
 
 /// The ABI version this crate describes.
 pub const RILU_ABI_VERSION: AbiVersion = AbiVersion {
@@ -828,6 +828,28 @@ pub struct FileApiV1 {
     pub read: Option<unsafe extern "C" fn(u32, StrRef, *mut u8, *mut u64) -> Status>,
 }
 
+/// Hook sub-table (size 40, @since 1.2, ADR-0014): curated typed hooks
+/// with call-original trampolines. `hook_id` indexes the host's curated
+/// registry (manifest order); `callback`/`arg` are the plugin's raw
+/// function pointer + opaque argument (host/SDK plumbing, never raw
+/// addresses from the author crate — see plugin handbook).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct HookApiV1 {
+    /// Table size.
+    pub size: u32,
+    /// Table ABI.
+    pub abi: AbiVersion,
+    /// Create (disabled) hook handle for registry id `hook_id`.
+    pub create: Option<unsafe extern "C" fn(u32, u32, usize, usize, *mut u32) -> Status>,
+    /// Enable a hook (install detour).
+    pub enable: Option<unsafe extern "C" fn(u32, u32) -> Status>,
+    /// Disable a hook (restore original entry; trampoline retained).
+    pub disable: Option<unsafe extern "C" fn(u32, u32) -> Status>,
+    /// Remove a hook (disable + free trampoline + drop record).
+    pub remove: Option<unsafe extern "C" fn(u32, u32) -> Status>,
+}
+
 /// Boot sub-table (size 16, @since 1.0): boot-arg reads, 256 bytes max.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -840,13 +862,13 @@ pub struct BootApiV1 {
     pub get: Option<unsafe extern "C" fn(u32, StrRef, *mut u8, *mut u64) -> Status>,
 }
 
-/// Root host table (size 144, @since 1.0). Plugins must check `size` and
+/// Root host table (size 152 since 1.2; 144 in 1.0). Plugins must check `size` and Plugins must check `size` and
 /// `abi.major` before reading any field past the 8-byte header
 /// (`TableHeader` bootstrap, `abi.md` §3.1).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct HostApiV1 {
-    /// Full table size (144 in 1.0).
+    /// Full table size (152 since 1.2; 144 in 1.0).
     pub size: u32,
     /// Host ABI.
     pub abi: AbiVersion,
@@ -882,6 +904,8 @@ pub struct HostApiV1 {
     pub files: *const FileApiV1,
     /// Boot sub-table, or null.
     pub boot: *const BootApiV1,
+    /// Hook sub-table (since 1.2; null on 1.0/1.1 hosts), or null.
+    pub hooks: *const HookApiV1,
 }
 
 // Layout gate (abi.md §9.1). A compile failure here is the feature: it stops
@@ -890,7 +914,7 @@ pub struct HostApiV1 {
 const _: () = {
     use core::mem::{align_of, offset_of, size_of};
 
-    assert!(RILU_ABI_MAJOR == 1 && RILU_ABI_MINOR == 0);
+    assert!(RILU_ABI_MAJOR == 1 && RILU_ABI_MINOR == 2);
     assert!(size_of::<KmodInfo>() == 196);
     assert!(align_of::<KmodInfo>() == 4);
     assert!(offset_of!(KmodInfo, start) == 180);
@@ -953,8 +977,10 @@ const _: () = {
     assert!(size_of::<NvramApiV1>() == 24);
     assert!(size_of::<FileApiV1>() == 16);
     assert!(size_of::<BootApiV1>() == 16);
+    assert!(size_of::<HookApiV1>() == 40);
 
-    assert!(size_of::<HostApiV1>() == 144);
+    assert!(size_of::<HostApiV1>() == 152);
+    assert!(offset_of!(HostApiV1, hooks) == 144);
     assert!(align_of::<HostApiV1>() == 8);
     assert!(offset_of!(HostApiV1, build_id) == 16);
     assert!(offset_of!(HostApiV1, log) == 32);
@@ -997,7 +1023,7 @@ mod tests {
 
     #[test]
     fn layout_gate() {
-        assert_eq!(core::mem::size_of::<HostApiV1>(), 144);
+        assert_eq!(core::mem::size_of::<HostApiV1>(), 152);
         assert_eq!(core::mem::size_of::<PluginDescriptorV1>(), 184);
         assert_eq!(core::mem::size_of::<PatchRequestV1>(), 104);
         assert_eq!(core::mem::size_of::<KextInfoV1>(), 80);
