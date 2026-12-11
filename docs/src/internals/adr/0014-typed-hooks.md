@@ -39,6 +39,16 @@ preconditions, in this order:
    SDK); trampoline emission and relocation (HDE64-planned blocks,
    differential-tested against iced-x86's block encoder) stay in
    `rilu-murky`/`rilu-pristine`.
+   **Status: proven (2026-12-12).** `HookApiV1` appended (minor 2,
+   snapshot + C oracle agree); murky exec-page trampoline builder +
+   pristine HDE64 planner (verbatim copy only — RIP-relative/relative
+   prologues fail closed instead of Lilu-style fixup relocation);
+   journal-integrated enable/disable/remove; SDK `CsValidateRangeCallback`
+   with safe call-original closure (shim in plugin-sys). Guest:
+   `cs_validate_range` count-and-call-original hook armed and fired
+   (`PLUGIN-HOOK-ARMED`/`HOOK-FIRED`, full run green). Text quiesce is
+   the Lilu-pattern local interrupt disable, not `mp_cpus_call`
+   (guest-hung at registration; see murky section header).
 
 Safety envelope: hooks are journaled like patches (owner, generation,
 description), removable only via the same revert paths, refuse-unload
