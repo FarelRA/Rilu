@@ -72,10 +72,10 @@ fn commit_write_unlocked(
     is_text: bool,
 ) -> Result<(), Status> {
     let mem = KernelMemory;
+    let rz = CpuRendezvous;
     let mut guard: Option<alloc::boxed::Box<dyn rilu_pristine::journal::RendezvousGuard + '_>> =
         None;
     if is_text {
-        let rz = CpuRendezvous;
         guard = Some(rz.quiesce()?);
     }
     let mut current: alloc::vec::Vec<u8, KernelAlloc> = alloc::vec::Vec::new_in(KernelAlloc);
