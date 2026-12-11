@@ -95,8 +95,16 @@ for _extra in [x for x in _os.environ.get("EXTRA_KEXTS", "").split(",") if x.str
             "MinKernel": "25.0.0",
             "PlistPath": "Contents/Info.plist",
         })
-nv = cfg.setdefault("NVRAM", {}).setdefault("Add", {}).setdefault(
-    "7C436110-AB2A-4BBB-A880-0A28C84DAF11", {})
+# Write boot-args into whichever GUID dict already carries it in the
+# stock config (LongQT/OpenCore uses ...FE41995C9F82; the textbook
+# Apple GUID ...0A28C84DAF11 dict is ignored by this OpenCore build —
+# guest evidence: extra tokens never reached XNU boot-args).
+nv_add = cfg.setdefault("NVRAM", {}).setdefault("Add", {})
+boot_guid = next(
+    (g for g, d in nv_add.items() if isinstance(d, dict) and "boot-args" in d),
+    "7C436110-AB2A-4BBB-A880-0A28C84DAF11",
+)
+nv = nv_add.setdefault(boot_guid, {})
 extra = os.environ.get("RILU_BOOTARGS_EXTRA", "").strip()
 nv["boot-args"] = "-v keepsyms=1 debug=0x144" + (f" {extra}" if extra else "")
 # Serial console: kernel IOLog/printf to COM1 like efiboot already does.
