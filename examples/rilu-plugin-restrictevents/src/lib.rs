@@ -134,6 +134,7 @@ static CPU_REPL: [AtomicU8; CPU_REPL_CAP] = [const { AtomicU8::new(0) }; CPU_REP
 static CPU_REPL_LEN: AtomicUsize = AtomicUsize::new(0);
 
 /// Snapshot the live configuration statics.
+#[allow(dead_code)] // diag10
 fn snapshot_config() -> RevConfig {
     let mut cpu_repl = [0u8; CPU_REPL_CAP];
     for (i, cell) in CPU_REPL.iter().enumerate() {
@@ -291,9 +292,8 @@ fn cs_page_cb(
     tainted: *mut i32,
     nx: *mut i32,
 ) -> u32 {
-    orig(data, validated, tainted, nx);
-    let cfg = snapshot_config();
-    perform_replacements(path, data, &cfg)
+    let _ = (orig, path, data, validated, tainted, nx);
+    0 // DIAG10 immediate return
 }
 
 /// `RestrictEvents` plugin state.
