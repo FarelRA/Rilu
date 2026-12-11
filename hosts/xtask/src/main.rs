@@ -789,7 +789,7 @@ fn new_plugin(opts: &Opts) -> Result<ExitCode, String> {
     write_file(
         &glue.join("Cargo.toml"),
         &format!(
-            "[package]\nname = \"rilu-plugin-{slug}-kext\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.100\"\nlicense = \"MIT OR Apache-2.0\"\npublish = false\n\n[workspace]\n\n[lib]\ncrate-type = [\"staticlib\"]\n\n[dependencies]\nrilu-plugin-{slug} = {{ path = \"../rilu-plugin-{slug}\" }}\nrilu-plugin-sys = {{ path = \"../../crates/rilu-plugin-sys\" }}\n\n[lints]\nworkspace = true\n"
+            "[package]\nname = \"rilu-plugin-{slug}-kext\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.100\"\nlicense = \"MIT OR Apache-2.0\"\npublish = false\ndescription = \"Generated glue crate for rilu-plugin-{slug} (staticlib; never edit)\"\n\n# Detached workspace: built standalone by `cargo xtask plugin build`.\n[workspace]\n\n[lib]\ncrate-type = [\"staticlib\"]\npath = \"src/lib.rs\"\n\n[dependencies]\nrilu-plugin-{slug} = {{ path = \"../rilu-plugin-{slug}\" }}\nrilu-plugin-sys = {{ path = \"../../crates/rilu-plugin-sys\" }}\n\n[profile.release]\nopt-level = \"z\"\nlto = \"fat\"\ncodegen-units = 1\npanic = \"abort\"\ndebug = 0\nstrip = \"none\"\noverflow-checks = true\n"
         ),
     )?;
     write_file(
