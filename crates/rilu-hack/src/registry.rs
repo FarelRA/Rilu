@@ -491,6 +491,7 @@ pub fn unregister(token: u32) -> Status {
             if patch::live_patch_count_for(token) > 0 {
                 return Status::BUSY;
             }
+            crate::hooks::remove_all_for(token);
             remove_record(token);
             return Status::OK;
         }
@@ -498,6 +499,7 @@ pub fn unregister(token: u32) -> Status {
     if patch::revert_all(token).is_err() || patch::live_patch_count_for(token) > 0 {
         return Status::BUSY;
     }
+    crate::hooks::remove_all_for(token);
     remove_record(token);
     Status::OK
 }

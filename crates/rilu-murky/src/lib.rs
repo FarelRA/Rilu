@@ -797,45 +797,157 @@ pub fn exec_mem_spike() -> Result<u32, rilu_abi::Status> {
     #[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
     {
         use rilu_abi::Status;
-        // SAFETY: kernel_map is the live kernel vm_map pointer variable.
-        let map = unsafe { core::ptr::read(core::ptr::addr_of!(kernel_map)) };
-        if map.is_null() {
-            return Err(Status::UNSUPPORTED);
-        }
-        let mut addr: u64 = 0;
-        // SAFETY: vm_allocate writes the chosen address through `addr`;
-        // flags VM_FLAGS_ANYWHERE=1, size one x86_64 page.
-        let kr = unsafe { vm_allocate(map, &raw mut addr, 4096, 1) };
-        if kr != 0 || addr == 0 {
-            return Err(Status::IO);
-        }
-        // SAFETY: addr..addr+4096 is a fresh writable allocation owned here.
+        let page = alloc_exec_page()?;
+        // SAFETY: page is a fresh writable 4096-byte allocation owned here.
         unsafe {
-            core::ptr::copy_nonoverlapping(
-                [0xB8u8, 42, 0, 0, 0, 0xC3].as_ptr(),
-                addr as *mut u8,
-                6,
-            );
+            core::ptr::copy_nonoverlapping([0xB8u8, 42, 0, 0, 0, 0xC3].as_ptr(), page.as_ptr(), 6);
         }
-        // VM_PROT_READ|VM_PROT_EXECUTE = 1|4; set_maximum=0.
-        // SAFETY: addr/size describe the live allocation above.
-        let kr = unsafe { vm_protect(map, addr, 4096, 0, 1 | 4) };
-        if kr != 0 {
-            // SAFETY: addr from the successful vm_allocate above.
-            unsafe { vm_deallocate(map, addr, 4096) };
-            return Err(Status::IO);
+        if let Err(e) = protect_exec_page(page.as_ptr(), 1 | 4) {
+            free_exec_page(page.as_ptr());
+            return Err(e);
         }
         let f: unsafe extern "C" fn() -> u32 =
-            // SAFETY: addr holds our stub: mov eax,42; ret (6 bytes, R+X).
-            unsafe { core::mem::transmute::<u64, unsafe extern "C" fn() -> u32>(addr) };
+            // SAFETY: page holds our stub: mov eax,42; ret (6 bytes, R+X).
+            unsafe { core::mem::transmute::<*mut u8, unsafe extern "C" fn() -> u32>(page.as_ptr()) };
         // SAFETY: stub is self-contained (no args, no memory access).
         let val = unsafe { f() };
-        // SAFETY: addr from the successful vm_allocate above.
-        unsafe { vm_deallocate(map, addr, 4096) };
+        free_exec_page(page.as_ptr());
         if val == 42 { Ok(val) } else { Err(Status::IO) }
     }
     #[cfg(all(not(feature = "host-mock"), not(target_arch = "x86_64")))]
     {
+        Err(rilu_abi::Status::UNSUPPORTED)
+    }
+}
+
+/// Allocate one executable-capable page in `kernel_map`
+/// (`vm_allocate` ANYWHERE; default protection RW). Caller owns the
+/// page: write code, `protect_exec_page` to RX, `free_exec_page` when
+/// done. Thread context only.
+///
+/// # Errors
+/// `UNSUPPORTED` host-mock/missing `kernel_map`, `IO` on VM failure.
+#[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+pub fn alloc_exec_page() -> Result<core::ptr::NonNull<u8>, rilu_abi::Status> {
+    use rilu_abi::Status;
+    // SAFETY: kernel_map is the live kernel vm_map pointer variable.
+    let map = unsafe { core::ptr::read(core::ptr::addr_of!(kernel_map)) };
+    if map.is_null() {
+        return Err(Status::UNSUPPORTED);
+    }
+    let mut addr: u64 = 0;
+    // SAFETY: vm_allocate writes the chosen address through `addr`;
+    // flags VM_FLAGS_ANYWHERE=1, size one x86_64 page.
+    let kr = unsafe { vm_allocate(map, &raw mut addr, 4096, 1) };
+    if kr != 0 || addr == 0 {
+        return Err(Status::IO);
+    }
+    core::ptr::NonNull::new(addr as *mut u8).ok_or(Status::IO)
+}
+
+/// Set protections on an exec page (`prot`: `VM_PROT` bits 1=R,2=W,4=X;
+/// `set_maximum`=0). Thread context only.
+///
+/// # Errors
+/// `INVALID_ARGUMENT` null addr, `UNSUPPORTED` missing `kernel_map`,
+/// `IO` on VM failure.
+#[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+pub fn protect_exec_page(addr: *mut u8, prot: i32) -> Result<(), rilu_abi::Status> {
+    use rilu_abi::Status;
+    if addr.is_null() {
+        return Err(Status::INVALID_ARGUMENT);
+    }
+    // SAFETY: kernel_map live; addr/4096 describes a live allocation.
+    let map = unsafe { core::ptr::read(core::ptr::addr_of!(kernel_map)) };
+    if map.is_null() {
+        return Err(Status::UNSUPPORTED);
+    }
+    // SAFETY: per contract above.
+    let kr = unsafe { vm_protect(map, addr as u64, 4096, 0, prot) };
+    if kr == 0 { Ok(()) } else { Err(Status::IO) }
+}
+
+/// Free an exec page from `alloc_exec_page`.
+#[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+pub fn free_exec_page(addr: *mut u8) {
+    if addr.is_null() {
+        return;
+    }
+    // SAFETY: kernel_map live; addr from a successful vm_allocate above.
+    let map = unsafe { core::ptr::read(core::ptr::addr_of!(kernel_map)) };
+    if !map.is_null() {
+        // SAFETY: per contract above.
+        unsafe { vm_deallocate(map, addr as u64, 4096) };
+    }
+}
+
+/// Host-mock/non-`x86_64` exec page free: no-op (allocation always fails there).
+#[cfg(any(feature = "host-mock", not(target_arch = "x86_64")))]
+pub fn free_exec_page(addr: *mut u8) {
+    let _ = addr;
+}
+
+/// Host-mock exec page allocation: always `UNSUPPORTED` (no kernel VM).
+///
+/// # Errors
+/// Always `UNSUPPORTED` under host-mock.
+#[cfg(feature = "host-mock")]
+pub fn alloc_exec_page() -> Result<core::ptr::NonNull<u8>, rilu_abi::Status> {
+    Err(rilu_abi::Status::UNSUPPORTED)
+}
+
+/// Build a hook trampoline page: original-trampoline (verbatim
+/// prologue copy + `movabs/jmp` back) followed by the detour stub
+/// calling `callback(arg, orig, a1..a6)` — see
+/// `rilu_pristine::trampoline::build_trampoline_image` for the byte
+/// layout. Returns `(page_addr, layout)`; caller owns the page
+/// (free with `free_exec_page`). Thread context only.
+///
+/// # Errors
+/// `UNSUPPORTED` host-mock/non-`x86_64`, `IO` on VM/protection
+/// failure, planner statuses propagated.
+pub fn build_trampoline(
+    prologue_copy: &[u8],
+    target_addr: u64,
+    callback: u64,
+    arg: u64,
+) -> Result<(u64, rilu_pristine::trampoline::TrampolineLayout), rilu_abi::Status> {
+    #[cfg(feature = "host-mock")]
+    {
+        let _ = (prologue_copy, target_addr, callback, arg);
+        Err(rilu_abi::Status::UNSUPPORTED)
+    }
+    #[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+    {
+        let page = alloc_exec_page()?;
+        let (img, layout) = match rilu_pristine::trampoline::build_trampoline_image(
+            prologue_copy,
+            page.as_ptr() as u64,
+            target_addr,
+            callback,
+            arg,
+            KernelAlloc,
+        ) {
+            Ok(v) => v,
+            Err(e) => {
+                free_exec_page(page.as_ptr());
+                return Err(e);
+            }
+        };
+        // SAFETY: page is a fresh writable 4096-byte allocation owned here;
+        // img length is bounded by the planner (<= 32 + stub <= page).
+        unsafe {
+            core::ptr::copy_nonoverlapping(img.as_ptr(), page.as_ptr(), img.len());
+        }
+        if let Err(e) = protect_exec_page(page.as_ptr(), 1 | 4) {
+            free_exec_page(page.as_ptr());
+            return Err(e);
+        }
+        Ok((page.as_ptr() as u64, layout))
+    }
+    #[cfg(all(not(feature = "host-mock"), not(target_arch = "x86_64")))]
+    {
+        let _ = (prologue_copy, target_addr, callback, arg);
         Err(rilu_abi::Status::UNSUPPORTED)
     }
 }

@@ -670,16 +670,63 @@ pub static BOOT_API: rilu_abi::BootApiV1 = rilu_abi::BootApiV1 {
     abi: RILU_ABI_VERSION_CONST,
     get: Some(boot_get),
 };
-/// Hook sub-table (since 1.2). Service implementation lands with the
-/// trampoline builder; entries are `None` (→ `UNSUPPORTED`) until then.
+/// Hook sub-table (since 1.2, ADR-0014).
 pub static HOOK_API: rilu_abi::HookApiV1 = rilu_abi::HookApiV1 {
     size: 40,
     abi: RILU_ABI_VERSION_CONST,
-    create: None,
-    enable: None,
-    disable: None,
-    remove: None,
+    create: Some(hooks_create),
+    enable: Some(hooks_enable),
+    disable: Some(hooks_disable),
+    remove: Some(hooks_remove),
 };
+
+unsafe extern "C" fn hooks_create(
+    token: u32,
+    hook_id: u32,
+    callback: usize,
+    arg: usize,
+    out: *mut u32,
+) -> Status {
+    if out.is_null() {
+        return Status::INVALID_ARGUMENT;
+    }
+    let mut id = 0u32;
+    match rilu_hack::hooks::create(
+        token,
+        hook_id,
+        u64::try_from(callback).unwrap_or(0),
+        u64::try_from(arg).unwrap_or(0),
+        &mut id,
+    ) {
+        Ok(()) => {
+            // SAFETY: out checked non-null above; caller-provided storage.
+            unsafe { *out = id };
+            Status::OK
+        }
+        Err(e) => e,
+    }
+}
+
+unsafe extern "C" fn hooks_enable(token: u32, hook: u32) -> Status {
+    match rilu_hack::hooks::enable(token, hook) {
+        Ok(()) => Status::OK,
+        Err(e) => e,
+    }
+}
+
+unsafe extern "C" fn hooks_disable(token: u32, hook: u32) -> Status {
+    match rilu_hack::hooks::disable(token, hook) {
+        Ok(()) => Status::OK,
+        Err(e) => e,
+    }
+}
+
+unsafe extern "C" fn hooks_remove(token: u32, hook: u32) -> Status {
+    match rilu_hack::hooks::remove(token, hook) {
+        Ok(()) => Status::OK,
+        Err(e) => e,
+    }
+}
 
 /// ABI version re-exported for the table initializer.
 const RILU_ABI_VERSION_CONST: AbiVersion = AbiVersion {
