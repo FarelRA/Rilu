@@ -50,6 +50,7 @@ pub fn apply(
         let snapshot = state.journal.begin_commit(id)?;
         Ok((id, snapshot))
     })?;
+    rilu_murky::serial_write(b"PATCH-STAGED\n");
     let outcome = commit_write_unlocked(&snapshot, is_text);
     match outcome {
         Ok(()) => {
