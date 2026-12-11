@@ -705,12 +705,12 @@ impl rilu_pristine::journal::MemoryAccess for KernelMemory {
 // goes through KernelMemory::write_bytes (CR0.WP toggle per write).
 
 /// Local quiesce guard: restores the interrupt flag on release/drop.
-#[cfg(not(feature = "host-mock"))]
+#[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
 struct LocalQuiesceGuard {
     restore_if: bool,
 }
 
-#[cfg(not(feature = "host-mock"))]
+#[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
 impl rilu_pristine::journal::RendezvousGuard for LocalQuiesceGuard {
     fn release(&mut self) {
         if self.restore_if {
@@ -721,7 +721,7 @@ impl rilu_pristine::journal::RendezvousGuard for LocalQuiesceGuard {
     }
 }
 
-#[cfg(not(feature = "host-mock"))]
+#[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
 impl Drop for LocalQuiesceGuard {
     fn drop(&mut self) {
         rilu_pristine::journal::RendezvousGuard::release(self);
