@@ -15,5 +15,3 @@ target/
 .vscode/
 *.swp
 
-# local kext glue build artifacts
-examples/rilu-plugin-restrictevents-kext/Cargo.lock
