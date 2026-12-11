@@ -325,6 +325,126 @@ fn shim_addr() -> usize {
     shim_cs_validate_range as *const () as usize
 }
 
+/// `SysV` address of the `cs_validate_page` shim (detour target).
+#[allow(clippy::as_conversions)] // fn ptr -> usize is the ABI representation
+fn shim_addr_page() -> usize {
+    shim_cs_validate_page as *const () as usize
+}
+
+/// First-fire flag for the page shim (serial marker once per boot).
+static HOOKPAGE_FIRED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// First-edit flag for the page shim (serial marker once per boot).
+static HOOKPAGE_EDITED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Page size assumed for `cs_validate_page` data (`PAGE_SIZE` on
+/// x86_64 XNU is 4096; RestrictEvents uses the same constant).
+const CS_PAGE_SIZE: usize = 4096;
+
+/// Detour shim for `cs_validate_page` (hook id 1, BigSur+): builds
+/// the safe author view — vnode path via the host `vnode_path`
+/// helper (ABI 1.3), the validated page as `&mut [u8]`, and a
+/// call-original closure — then invokes the registered callback.
+/// Invoked from the murky detour stub with SysV args shifted by the
+/// two leading shim args (orig trampoline, slot); the target's 7th
+/// argument (`nx_p`) arrives as the third stack slot (stub pushes
+/// the caller's `[rsp+8]`).
+#[allow(clippy::too_many_arguments)] // mirrors target signature + shim args
+extern "C" fn shim_cs_validate_page(
+    orig: usize,
+    slot: usize,
+    vp: usize,
+    pager: usize,
+    offset: u64,
+    data: *mut u8,
+    validated: *mut i32,
+    tainted: *mut i32,
+    nx: *mut i32,
+) {
+    let (cb_addr, user_arg) = match (HOOK_SLOT_CB.get(slot), HOOK_SLOT_ARG.get(slot)) {
+        (Some(cb), Some(a)) => (
+            cb.load(core::sync::atomic::Ordering::Acquire),
+            a.load(core::sync::atomic::Ordering::Acquire),
+        ),
+        _ => (0, 0),
+    };
+    // SAFETY: orig is the host-built trampoline (relocated prologue +
+    // jump back); calling it with the target's own args is sound.
+    let orig_target: unsafe extern "C" fn(
+        usize,
+        usize,
+        u64,
+        *mut u8,
+        *mut i32,
+        *mut i32,
+        *mut i32,
+    ) = unsafe {
+        core::mem::transmute::<
+            usize,
+            unsafe extern "C" fn(usize, usize, u64, *mut u8, *mut i32, *mut i32, *mut i32),
+        >(orig)
+    };
+    if cb_addr == 0 || data.is_null() {
+        // SAFETY: per trampoline contract above.
+        unsafe { orig_target(vp, pager, offset, data, validated, tainted, nx) };
+        return;
+    }
+    if !HOOKPAGE_FIRED.swap(true, core::sync::atomic::Ordering::AcqRel) {
+        rilu_murky::serial_write(b"HOOKPAGE-FIRED\n");
+    }
+    // Resolve the vnode path through the host helper (ABI 1.3). Any
+    // failure maps to the empty path: the author callback then
+    // performs no path-gated replacements (fail-closed, like a
+    // vn_getpath error in Lilu).
+    let mut path_buf = [0u8; 1024];
+    let path_len = resolve_vnode_path(vp, &mut path_buf);
+    let path = core::str::from_utf8(path_buf.get(..path_len).unwrap_or(&[])).unwrap_or("");
+    // SAFETY: `data` is the kernel-validated page pointer with
+    // PAGE_SIZE bytes mapped for the duration of the target call
+    // (cs_validate_page contract; RestrictEvents mutates the same
+    // range via findAndReplace). The slice is handed to the author
+    // callback, which may call orig (same pointer) and edit bytes.
+    let page: &mut [u8] = unsafe { core::slice::from_raw_parts_mut(data, CS_PAGE_SIZE) };
+    let orig_fn = move |d: &mut [u8], v: *mut i32, t: *mut i32, n: *mut i32| {
+        // SAFETY: per trampoline contract above; d is the page slice
+        // the shim built from the target's own data pointer.
+        unsafe { orig_target(vp, pager, offset, d.as_mut_ptr(), v, t, n) };
+    };
+    let cb: rilu_plugin::CsValidatePageCallback =
+        // SAFETY: cb_addr came from a CsValidatePageCallback fn
+        // pointer registered through SysBackend::hook_create.
+        unsafe {
+            core::mem::transmute::<usize, rilu_plugin::CsValidatePageCallback>(cb_addr)
+        };
+    let edits = cb(user_arg, &orig_fn, path, page, validated, tainted, nx);
+    if edits > 0 && !HOOKPAGE_EDITED.swap(true, core::sync::atomic::Ordering::AcqRel) {
+        rilu_murky::serial_write(b"HOOKPAGE-PATCHED\n");
+    }
+}
+
+/// Owned length of the vnode path for `vp` in `buf` (0 on any
+/// failure: missing host helper, resolver error, non-UTF8).
+fn resolve_vnode_path(vp: usize, buf: &mut [u8]) -> usize {
+    let Some(host) = host_api() else {
+        return 0;
+    };
+    if host.hooks.is_null() {
+        return 0;
+    }
+    // SAFETY: bootstrap-validated host table (host_api).
+    let hooks = unsafe { &*host.hooks };
+    let Some(f) = hooks.vnode_path else {
+        return 0;
+    };
+    let cap = u32::try_from(buf.len()).unwrap_or(0);
+    // SAFETY: HookApiV1::vnode_path contract (ABI 1.3): buf writable
+    // for cap bytes; negative return = failure.
+    let n = unsafe { f(vp, buf.as_mut_ptr(), cap) };
+    if n < 0 {
+        return 0;
+    }
+    usize::try_from(n).unwrap_or(0).min(buf.len())
+}
+
 /// Detour shim for `cs_validate_range` (hook id 0): forwards to the
 /// registered author callback with a safe call-original closure.
 /// Invoked from the murky detour stub with `SysV` args shifted by the
@@ -719,11 +839,16 @@ impl HostBackend for SysBackend {
         let Some(create) = table_ref.create else {
             return Err(Status::UNSUPPORTED);
         };
-        // cs_validate_range (id 0) goes through the shim slot table so
-        // the author callback receives a safe call-original handle.
+        // cs_validate_range (id 0) and cs_validate_page (id 1) go
+        // through the shim slot table so the author callback
+        // receives a safe call-original handle (and, for id 1, the
+        // resolved vnode path + page slice).
         let (host_callback, host_arg) = if hook_id == 0 {
             let slot = hook_slot_claim(callback, arg).ok_or(Status::NO_MEMORY)?;
             (shim_addr(), slot)
+        } else if hook_id == 1 {
+            let slot = hook_slot_claim(callback, arg).ok_or(Status::NO_MEMORY)?;
+            (shim_addr_page(), slot)
         } else {
             (callback, arg)
         };

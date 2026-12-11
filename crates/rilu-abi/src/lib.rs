@@ -18,7 +18,7 @@
 /// imports `RILU_HOST_API_V2`, which a v1 host does not export).
 pub const RILU_ABI_MAJOR: u16 = 1;
 /// ABI minor version. Append-only within 1.x.
-pub const RILU_ABI_MINOR: u16 = 2;
+pub const RILU_ABI_MINOR: u16 = 3;
 
 /// The ABI version this crate describes.
 pub const RILU_ABI_VERSION: AbiVersion = AbiVersion {
@@ -828,7 +828,7 @@ pub struct FileApiV1 {
     pub read: Option<unsafe extern "C" fn(u32, StrRef, *mut u8, *mut u64) -> Status>,
 }
 
-/// Hook sub-table (size 40, @since 1.2, ADR-0014): curated typed hooks
+/// Hook sub-table (size 48, @since 1.2, ADR-0014): curated typed hooks
 /// with call-original trampolines. `hook_id` indexes the host's curated
 /// registry (manifest order); `callback`/`arg` are the plugin's raw
 /// function pointer + opaque argument (host/SDK plumbing, never raw
@@ -848,6 +848,13 @@ pub struct HookApiV1 {
     pub disable: Option<unsafe extern "C" fn(u32, u32) -> Status>,
     /// Remove a hook (disable + free trampoline + drop record).
     pub remove: Option<unsafe extern "C" fn(u32, u32) -> Status>,
+    /// Resolve a vnode's path (`vn_getpath` KPI) into `buf`
+    /// (@since 1.3, `RestrictEvents` migration): returns bytes written
+    /// excluding the NUL terminator, or a negative `Status` value.
+    /// `vp` is the opaque `usize` the detour stub received for its
+    /// first argument; authors never dereference it (the SDK shim
+    /// resolves the path before invoking the typed callback).
+    pub vnode_path: Option<unsafe extern "C" fn(usize, *mut u8, u32) -> i64>,
 }
 
 /// Boot sub-table (size 16, @since 1.0): boot-arg reads, 256 bytes max.
@@ -914,7 +921,7 @@ pub struct HostApiV1 {
 const _: () = {
     use core::mem::{align_of, offset_of, size_of};
 
-    assert!(RILU_ABI_MAJOR == 1 && RILU_ABI_MINOR == 2);
+    assert!(RILU_ABI_MAJOR == 1 && RILU_ABI_MINOR == 3);
     assert!(size_of::<KmodInfo>() == 196);
     assert!(align_of::<KmodInfo>() == 4);
     assert!(offset_of!(KmodInfo, start) == 180);
@@ -977,7 +984,7 @@ const _: () = {
     assert!(size_of::<NvramApiV1>() == 24);
     assert!(size_of::<FileApiV1>() == 16);
     assert!(size_of::<BootApiV1>() == 16);
-    assert!(size_of::<HookApiV1>() == 40);
+    assert!(size_of::<HookApiV1>() == 48);
 
     assert!(size_of::<HostApiV1>() == 152);
     assert!(offset_of!(HostApiV1, hooks) == 144);
@@ -1033,10 +1040,10 @@ mod tests {
 
     #[test]
     fn abi_compatibility_matrix() {
-        let host = AbiVersion { major: 1, minor: 2 };
+        let host = AbiVersion { major: 1, minor: 3 };
         assert!(AbiVersion { major: 1, minor: 0 }.is_compatible_with(host));
-        assert!(AbiVersion { major: 1, minor: 2 }.is_compatible_with(host));
-        assert!(!AbiVersion { major: 1, minor: 3 }.is_compatible_with(host));
+        assert!(AbiVersion { major: 1, minor: 3 }.is_compatible_with(host));
+        assert!(!AbiVersion { major: 1, minor: 4 }.is_compatible_with(host));
         assert!(!AbiVersion { major: 2, minor: 0 }.is_compatible_with(host));
         assert!(!AbiVersion { major: 0, minor: 9 }.is_compatible_with(host));
     }

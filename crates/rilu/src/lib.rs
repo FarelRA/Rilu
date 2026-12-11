@@ -670,14 +670,15 @@ pub static BOOT_API: rilu_abi::BootApiV1 = rilu_abi::BootApiV1 {
     abi: RILU_ABI_VERSION_CONST,
     get: Some(boot_get),
 };
-/// Hook sub-table (since 1.2, ADR-0014).
+/// Hook sub-table (since 1.2, ADR-0014; `vnode_path` since 1.3).
 pub static HOOK_API: rilu_abi::HookApiV1 = rilu_abi::HookApiV1 {
-    size: 40,
+    size: 48,
     abi: RILU_ABI_VERSION_CONST,
     create: Some(hooks_create),
     enable: Some(hooks_enable),
     disable: Some(hooks_disable),
     remove: Some(hooks_remove),
+    vnode_path: Some(hooks_vnode_path),
 };
 
 unsafe extern "C" fn hooks_create(
@@ -725,6 +726,22 @@ unsafe extern "C" fn hooks_remove(token: u32, hook: u32) -> Status {
     match rilu_hack::hooks::remove(token, hook) {
         Ok(()) => Status::OK,
         Err(e) => e,
+    }
+}
+
+/// `vn_getpath` helper for hook shims (ABI 1.3): bytes written
+/// excluding NUL, or a negative `Status` value on failure.
+unsafe extern "C" fn hooks_vnode_path(vp: usize, buf: *mut u8, len: u32) -> i64 {
+    if buf.is_null() || len == 0 {
+        return -i64::from(Status::INVALID_ARGUMENT.0);
+    }
+    let cap = usize::try_from(len).unwrap_or(0);
+    // SAFETY: caller (plugin-sys shim) guarantees a writable buffer of
+    // `len` bytes for the call; buf/len checked non-null/non-zero.
+    let slice = unsafe { core::slice::from_raw_parts_mut(buf, cap) };
+    match rilu_murky::vnode_path(vp, slice) {
+        Ok(n) => i64::try_from(n).unwrap_or(-1),
+        Err(e) => -i64::from(e.0),
     }
 }
 

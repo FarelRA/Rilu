@@ -371,6 +371,28 @@ pub type CsValidateRangeCallback = fn(
     tainted: *mut u32,
 ) -> u32;
 
+/// Call-original handle for `cs_validate_page` hooks: invoking it
+/// runs the relocated original prologue + jump back to the target.
+/// The `data` slice must be the one the callback received (the shim
+/// forwards its pointer); the out-params are passed through verbatim.
+pub type CsValidatePageOrig<'a> = &'a dyn Fn(&mut [u8], *mut i32, *mut i32, *mut i32);
+
+/// Typed `cs_validate_page` hook callback (author-safe, BigSur+):
+/// the shim resolves the vnode path (`vn_getpath`) and hands over
+/// the validated page as a mutable slice — the `RestrictEvents`
+/// pattern: call `orig` first, then perform find/replace edits on
+/// `data` in place. Returns a replacement count (0 = no edit); the
+/// shim logs a first-edit serial marker for nonzero returns.
+pub type CsValidatePageCallback = fn(
+    arg: usize,
+    orig: CsValidatePageOrig<'_>,
+    path: &str,
+    data: &mut [u8],
+    validated: *mut i32,
+    tainted: *mut i32,
+    nx: *mut i32,
+) -> u32;
+
 /// Plugin-facing context. Valid for one callback invocation.
 pub struct Context<'a> {
     backend: &'a dyn HostBackend,
@@ -545,6 +567,27 @@ impl<'a> Context<'a> {
         Ok(HookHandle(handle))
     }
 
+    /// Create (disabled) a `cs_validate_page` hook with a typed
+    /// callback (`BigSur`+; see [`CsValidatePageCallback`]). Enable it
+    /// with [`Context::hook_enable`].
+    /// # Errors
+    /// `UNSUPPORTED` without `KERNEL_PATCH`, `INVALID_ARGUMENT` when
+    /// the target prologue cannot be relocated verbatim.
+    #[allow(clippy::as_conversions)] // fn ptr -> usize is the ABI-native form
+    pub fn hook_cs_validate_page(
+        &self,
+        callback: CsValidatePageCallback,
+        arg: usize,
+    ) -> Result<HookHandle> {
+        let handle = self.backend.hook_create(
+            self.token,
+            HOOK_CS_VALIDATE_PAGE,
+            callback as *const () as usize,
+            arg,
+        )?;
+        Ok(HookHandle(handle))
+    }
+
     /// Enable a hook by handle (see `hook_cs_validate_range`).
     /// # Errors
     /// `UNSUPPORTED` without `KERNEL_PATCH`, `NOT_FOUND` handle.
@@ -617,8 +660,9 @@ pub trait Plugin: Sized {
 pub mod prelude {
     pub use super::rilu_plugin;
     pub use super::{
-        Context, CsValidateRangeCallback, CsValidateRangeOrig, HOOK_CS_VALIDATE_PAGE,
-        HOOK_CS_VALIDATE_RANGE, HookHandle, KextId, KextInfo, Patch, PatchId, Plugin, PluginMeta,
-        PluginToken, ProcessEvent, Result, Status, SymbolId,
+        Context, CsValidatePageCallback, CsValidatePageOrig, CsValidateRangeCallback,
+        CsValidateRangeOrig, HOOK_CS_VALIDATE_PAGE, HOOK_CS_VALIDATE_RANGE, HookHandle, KextId,
+        KextInfo, Patch, PatchId, Plugin, PluginMeta, PluginToken, ProcessEvent, Result, Status,
+        SymbolId,
     };
 }
