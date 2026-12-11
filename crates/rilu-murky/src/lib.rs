@@ -101,9 +101,9 @@ unsafe extern "C" {
     /// vnode ops vector; returns an errno.
     pub fn VNOP_READ(vp: *mut c_void, uio: *mut c_void, ioflag: i32, ctx: *mut c_void) -> i32;
     /// XNU `vm_allocate` (`mach/vm_map.h` userspace/kernel API): allocate
-    /// pages in `map`. `kernel_map` is the kernel's vm_map (extern below).
+    /// pages in `map`. `kernel_map` is the kernel's `vm_map` (extern below).
     pub fn vm_allocate(map: *mut c_void, addr: *mut u64, size: u64, flags: i32) -> i32;
-    /// XNU `vm_protect`: change protections (`set_maximum` is boolean_t).
+    /// XNU `vm_protect`: change protections (`set_maximum` is `boolean_t`).
     pub fn vm_protect(map: *mut c_void, addr: u64, size: u64, set_maximum: i32, prot: i32) -> i32;
     /// XNU `vm_deallocate`: release pages from `map`.
     pub fn vm_deallocate(map: *mut c_void, addr: u64, size: u64) -> i32;
