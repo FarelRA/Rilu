@@ -86,7 +86,10 @@ impl Plugin for Example {
                     self.hook = Some(handle);
                     ctx.log_info("PLUGIN-HOOK-ARMED");
                 }
-                Err(_) => ctx.log_info("PLUGIN-HOOK-ARMFAIL"),
+                Err(Status::INVALID_ARGUMENT) => ctx.log_info("PLUGIN-HOOK-ARMFAIL-INV"),
+                Err(Status::MISMATCH) => ctx.log_info("PLUGIN-HOOK-ARMFAIL-MISMATCH"),
+                Err(Status::UNSUPPORTED) => ctx.log_info("PLUGIN-HOOK-ARMFAIL-UNS"),
+                Err(_) => ctx.log_info("PLUGIN-HOOK-ARMFAIL-OTHER"),
             },
             Err(_) => ctx.log_info("PLUGIN-HOOK-FAIL"),
         }

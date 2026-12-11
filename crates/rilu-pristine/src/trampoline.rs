@@ -190,6 +190,30 @@ pub fn encode_entry_jump(
     Ok((out, copy_len))
 }
 
+/// Encode an absolute entry detour (`movabs rax, detour; jmp rax`,
+/// NOP-padded to `copy_len`) for targets whose exec page is outside
+/// `rel32` range (Lilu `routeFunctionInternal` absolute-jump path).
+/// Returns `(bytes, copy_len)`.
+///
+/// # Errors
+/// `INVALID_ARGUMENT` when `copy_len < 12` or `> 32`.
+pub fn encode_entry_jump_abs(detour: u64, copy_len: usize) -> Result<([u8; 32], usize), Status> {
+    if !(12..=32).contains(&copy_len) {
+        return Err(Status::INVALID_ARGUMENT);
+    }
+    let mut out = [0x90u8; 32];
+    if let Some(dst) = out.get_mut(..2) {
+        dst.copy_from_slice(&[0x48, 0xB8]);
+    }
+    if let Some(dst) = out.get_mut(2..10) {
+        dst.copy_from_slice(&detour.to_le_bytes());
+    }
+    if let Some(dst) = out.get_mut(10..12) {
+        dst.copy_from_slice(&[0xFF, 0xE0]);
+    }
+    Ok((out, copy_len))
+}
+
 /// `true` when the decoded `ModRM` is RIP-relative (`mod=0`, `r/m=5`,
 /// no SIB) in 64-bit mode.
 fn is_rip_relative(dec: hde64::Decoded) -> bool {
@@ -307,6 +331,20 @@ mod tests {
         // far detour (rel32 overflow) fails closed
         assert_eq!(
             encode_entry_jump(0x2_0000, 0x1_0000_0000, 5),
+            Err(Status::INVALID_ARGUMENT)
+        );
+    }
+
+    #[test]
+    fn absolute_entry_jump_encoding() {
+        let (bytes, len) =
+            encode_entry_jump_abs(0x1_0000_0000, 12).unwrap_or_else(|_| panic!("abs"));
+        assert_eq!(len, 12);
+        assert_eq!(&bytes[0..2], &[0x48, 0xB8]);
+        assert_eq!(&bytes[2..10], &0x1_0000_0000u64.to_le_bytes());
+        assert_eq!(&bytes[10..12], &[0xFF, 0xE0]);
+        assert_eq!(
+            encode_entry_jump_abs(0x1000, 11),
             Err(Status::INVALID_ARGUMENT)
         );
     }
