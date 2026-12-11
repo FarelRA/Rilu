@@ -820,6 +820,11 @@ impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
         {
             serial_write(b"QUA-START\n");
             let ncpus = cpu_count();
+            serial_write(match ncpus {
+                0 => b"QUA-CPU0\n",
+                4 => b"QUA-CPU4\n",
+                _ => b"QUA-CPUOTHER\n",
+            });
             if ncpus == 0 {
                 return Err(rilu_abi::Status::UNSUPPORTED);
             }
