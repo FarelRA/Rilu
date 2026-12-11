@@ -201,54 +201,6 @@ impl Plugin for Example {
 
 impl Example {
     fn nvram_write_probe(ctx: &mut Context<'_>) {
-        // Diag (temporary): raw boot_arg forms reaching the guest.
-        {
-            let mut bbuf = [0u8; 16];
-            match ctx.boot_arg("rilu.nvram", &mut bbuf) {
-                Ok(n) => {
-                    let first = bbuf.first().copied().unwrap_or(0);
-                    if first == 1 && n >= 8 {
-                        ctx.log_info("PLUGIN-NVB-NUM1");
-                    } else if first == b'1' {
-                        ctx.log_info("PLUGIN-NVB-STR1");
-                    } else if first == 0 {
-                        ctx.log_info("PLUGIN-NVB-ZERO");
-                    } else {
-                        ctx.log_info("PLUGIN-NVB-OTHER");
-                    }
-                }
-                Err(_) => ctx.log_info("PLUGIN-NVB-ABSENT"),
-            }
-            let mut dbuf = [0u8; 16];
-            match ctx.boot_arg("rilunvram", &mut dbuf) {
-                Ok(_) => ctx.log_info("PLUGIN-NVB-DOTLESS"),
-                Err(_) => ctx.log_info("PLUGIN-NVB-DOTLESS-ABSENT"),
-            }
-            let mut gbuf = [0u8; 16];
-            match ctx.boot_arg("debug", &mut gbuf) {
-                Ok(_) => ctx.log_info("PLUGIN-NVB-DEBUG"),
-                Err(_) => ctx.log_info("PLUGIN-NVB-DEBUG-ABSENT"),
-            }
-            let mut zbuf = [0u8; 16];
-            match ctx.boot_arg("zztest", &mut zbuf) {
-                Ok(_) => ctx.log_info("PLUGIN-NVB-ZZ"),
-                Err(_) => ctx.log_info("PLUGIN-NVB-ZZ-ABSENT"),
-            }
-            let mut kbuf = [0u8; 16];
-            match ctx.boot_arg("keepsyms", &mut kbuf) {
-                Ok(n) => {
-                    let first = kbuf.first().copied().unwrap_or(0);
-                    if first == 1 && n >= 8 {
-                        ctx.log_info("PLUGIN-NVB-KEEPNUM1");
-                    } else if first == b'1' {
-                        ctx.log_info("PLUGIN-NVB-KEEPSTR1");
-                    } else {
-                        ctx.log_info("PLUGIN-NVB-KEEPOTHER");
-                    }
-                }
-                Err(_) => ctx.log_info("PLUGIN-NVB-KEEPABSENT"),
-            }
-        }
         // Idempotent rewrite of the value just read (boot-args unchanged).
         let mut wbuf = [0u8; 128];
         match ctx.nvram_get("boot-args", &mut wbuf) {

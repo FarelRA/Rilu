@@ -210,14 +210,22 @@ serial markers each, harness-gated):
   serialized. Guest: `ConOut` exact-size `TooSmall` hit, missing
   name `NOT_FOUND`. (Fresh OVMF store evidence: `BootOrder` absent,
   `ConOut`/`Timeout` present.)
-Still `UNSUPPORTED`: `NVRAM_WRITE` (`setProperty` slot unmeasured).
+- `NVRAM_WRITE`: `setProperty(const char*, OSObject*)` slot
+  measured in golden Lilu (`NVStorage::write`: disp `0x268`);
+  `/options` then `/chosen` fallback (guest: `/options` refused,
+  `/chosen` accepted). Positive = idempotent `boot-args` rewrite
+  with `rilu.nvram=1`; negative = policy `DISABLED` without it and
+  non-allowlisted `NOT_FOUND`. (Harness transport note: inject
+  writes boot-args into the GUID dict the stock config already
+  carries — the textbook Apple GUID dict is ignored by this
+  OpenCore build, checked against the pinned ISO.)
 Note guest evidence: collection callbacks run before mountroot
 (`rootvnode` unset), so Phase B now waits for the root mount before
 delivering `on_user_ready`.
 
-- [ ] Each capability has a positive and negative VM test.
-      (`FILE_READ`/`DEVICE_INFO`/`NVRAM_READ`/`EFI_RUNTIME` done;
-      `NVRAM_WRITE` pending.)
+- [x] Each capability has a positive and negative VM test.
+      (`FILE_READ`/`DEVICE_INFO`/`NVRAM_READ`/`NVRAM_WRITE`/
+      `EFI_RUNTIME` done; `DEVICE_INFO` OSData-kind only.)
 - A plugin can read a device property, an EFI variable, an NVRAM variable, and a config
   file through the SDK.
 - (M3b) A user patch applies to a target image by UUID, survives sleep/wake, and rolls
