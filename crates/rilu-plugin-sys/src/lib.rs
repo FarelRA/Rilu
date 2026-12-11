@@ -459,7 +459,6 @@ fn resolve_path_memoized(vp: usize, pager: usize, buf: &mut [u8]) -> usize {
 /// path beyond the memoized resolution (see memo notes above);
 /// serial markers fire once per boot.
 #[allow(clippy::too_many_arguments)] // mirrors target signature + shim args
-#[allow(unused_variables)] // diag8
 extern "C" fn shim_cs_validate_page(
     orig: usize,
     slot: usize,
@@ -506,7 +505,10 @@ extern "C" fn shim_cs_validate_page(
     // memoized per (vp, pager). Any failure maps to the empty
     // path: the author callback then performs no path-gated
     // replacements (fail-closed, like a vn_getpath error in Lilu).
-    let mut path_buf = [0u8; 1024];
+    // Buffer is 256 bytes (not MAXPATHLEN): fault-path stack is
+    // precious (see memo notes), every gated target path is
+    // <= ~110 bytes, and longer paths cannot match any gate.
+    let mut path_buf = [0u8; 256];
     let path_len = resolve_path_memoized(vp, pager, &mut path_buf);
     let path = core::str::from_utf8(path_buf.get(..path_len).unwrap_or(&[])).unwrap_or("");
     // SAFETY: `data` is the kernel-validated page pointer with
@@ -514,35 +516,19 @@ extern "C" fn shim_cs_validate_page(
     // (cs_validate_page contract; RestrictEvents mutates the same
     // range via findAndReplace). The slice is handed to the author
     // callback, which may call orig (same pointer) and edit bytes.
-    // SAFETY: `data` is the kernel-validated page pointer with
-    // PAGE_SIZE bytes mapped for the duration of the target call
-    // (cs_validate_page contract; RestrictEvents mutates the same
-    // range via findAndReplace). The slice is handed to the author
-    // callback, which may call orig (same pointer) and edit bytes.
-    let page: &mut [u8] = unsafe { core::slice::from_raw_parts_mut(data, 0) }; // DIAG9 zero-len
-    // DIAG8: preset outs; orig closure is a no-op (skip trampoline).
-    let _ = CS_PAGE_SIZE;
-    if !validated.is_null() {
-        // SAFETY: diag preset of the target's own out-param.
-        unsafe { *validated = 15 };
-    }
-    if !tainted.is_null() {
-        // SAFETY: diag preset of the target's own out-param.
-        unsafe { *tainted = 0 };
-    }
-    if !nx.is_null() {
-        // SAFETY: diag preset of the target's own out-param.
-        unsafe { *nx = 0 };
-    }
-    let _ = orig_target;
-    let orig_fn = move |_d: &mut [u8], _v: *mut i32, _t: *mut i32, _n: *mut i32| {};
+    let page: &mut [u8] = unsafe { core::slice::from_raw_parts_mut(data, CS_PAGE_SIZE) };
+    let orig_fn = move |d: &mut [u8], v: *mut i32, t: *mut i32, n: *mut i32| {
+        // SAFETY: per trampoline contract above; d is the page slice
+        // the shim built from the target's own data pointer.
+        unsafe { orig_target(vp, pager, offset, d.as_mut_ptr(), v, t, n) };
+    };
     let cb: rilu_plugin::CsValidatePageCallback =
         // SAFETY: cb_addr came from a CsValidatePageCallback fn
         // pointer registered through SysBackend::hook_create.
         unsafe {
             core::mem::transmute::<usize, rilu_plugin::CsValidatePageCallback>(cb_addr)
         };
-    let edits = cb(user_arg, &orig_fn, "", page, validated, tainted, nx); // DIAG9 empty path
+    let edits = cb(user_arg, &orig_fn, path, page, validated, tainted, nx);
     if edits > 0 && !HOOKPAGE_EDITED.swap(true, core::sync::atomic::Ordering::AcqRel) {
         rilu_murky::serial_write(b"HOOKPAGE-PATCHED\n");
     }
