@@ -134,6 +134,7 @@ static CPU_REPL: [AtomicU8; CPU_REPL_CAP] = [const { AtomicU8::new(0) }; CPU_REP
 static CPU_REPL_LEN: AtomicUsize = AtomicUsize::new(0);
 
 /// Snapshot the live configuration statics.
+#[allow(dead_code)] // diag10
 fn snapshot_config() -> RevConfig {
     let mut cpu_repl = [0u8; CPU_REPL_CAP];
     for (i, cell) in CPU_REPL.iter().enumerate() {
