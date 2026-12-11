@@ -60,12 +60,12 @@ pub fn is_user_ready() -> bool {
 pub fn phasea_limit() -> u8 {
     let mut buf = [0u8; 8];
     match rilu_murky::boot_arg("rilu.phasea", &mut buf) {
-        Some(n) if n >= 1 => buf
-            .first()
-            .copied()
-            .unwrap_or(b'3')
-            .checked_sub(b'0')
-            .unwrap_or(3),
+        Some(n) if n >= 1 => match buf.first().copied().unwrap_or(b'3') {
+            // ASCII digit form, or XNU numeric form (small u64 LE).
+            b'0'..=b'9' => buf.first().copied().unwrap_or(b'3').saturating_sub(b'0'),
+            0..=9 => buf.first().copied().unwrap_or(3),
+            _ => 3,
+        },
         _ => 3,
     }
 }

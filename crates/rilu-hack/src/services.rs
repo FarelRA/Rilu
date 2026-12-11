@@ -108,6 +108,14 @@ pub fn nvram_get<B: NvramBackend>(
     map_read(backend.get(name, out), out_len)
 }
 
+/// `rilu.nvram=1` probe form check: XNU writes numeric values as
+/// `u64` (`1` -> `01 00..`), string values as text; accept either
+/// exact form (rejects `10`, `0`, and truncations).
+fn nvram_write_enabled(probe: &[u8], n: usize) -> bool {
+    (n == 1 && probe.first() == Some(&b'1'))
+        || (n >= 8 && probe.first() == Some(&1) && probe.get(1) == Some(&0))
+}
+
 /// NVRAM write (`NVRAM_WRITE` + allowlist + `rilu.nvram=1` policy).
 /// # Errors
 /// Policy/backend `Status` (see module docs).
@@ -126,7 +134,7 @@ pub fn nvram_set<B: NvramBackend>(
     }
     let mut probe = [0u8; 8];
     let enabled = rilu_murky::boot_arg("rilu.nvram", &mut probe)
-        .is_some_and(|n| probe.get(..n) == Some(b"1"));
+        .is_some_and(|n| nvram_write_enabled(&probe, n));
     if !enabled {
         return Err(Status::DISABLED);
     }
@@ -211,6 +219,19 @@ mod tests {
         assert!(!valid_config_path("a/../b"));
         assert!(!valid_config_path("a//b"));
         assert!(!valid_config_path(""));
+    }
+
+    #[test]
+    fn nvram_write_probe_forms() {
+        // ASCII "1" (string-valued arg).
+        assert!(nvram_write_enabled(b"1", 1));
+        // Numeric u64 1 (XNU getval NUM form).
+        assert!(nvram_write_enabled(&[1, 0, 0, 0, 0, 0, 0, 0], 8));
+        // Rejections: "10" text, numeric 10, numeric 0, empty.
+        assert!(!nvram_write_enabled(b"10", 2));
+        assert!(!nvram_write_enabled(&[10, 0, 0, 0, 0, 0, 0, 0], 8));
+        assert!(!nvram_write_enabled(&[0u8; 8], 8));
+        assert!(!nvram_write_enabled(b"", 0));
     }
 
     #[test]

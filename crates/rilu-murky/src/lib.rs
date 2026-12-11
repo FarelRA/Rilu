@@ -62,8 +62,10 @@ unsafe extern "C" {
     pub fn nanoseconds_to_absolutetime(nsec: u64, abs: *mut u64);
     /// XNU `thread_call_free`.
     pub fn thread_call_free(param: *mut c_void);
-    /// XNU `PE_parse_boot_argn`: 1 (non-zero) when the arg is present.
-    pub fn PE_parse_boot_argn(name: *const c_char, arg: *mut c_void, size: *mut i32) -> u32;
+    /// XNU `PE_parse_boot_argn` (`pexpert/gen/bootargs.c`): third
+    /// argument is `max_len` **by value**; numeric values are written
+    /// as a 64-bit integer, string values NUL-terminated.
+    pub fn PE_parse_boot_argn(name: *const c_char, arg: *mut c_void, max_len: i32) -> u32;
     /// XNU `mach_absolute_time`.
     pub fn mach_absolute_time() -> u64;
     /// XNU `IOSimpleLockAlloc`.
@@ -533,7 +535,10 @@ pub fn log_str(_level: u32, msg: &str) {
 }
 
 /// Boot-arg presence/value lookup via `PE_parse_boot_argn`.
-/// Returns `Some(len)` bytes written when present, `None` when absent.
+/// Returns `Some(len)` when present, `None` when absent. Length
+/// semantics mirror XNU's raw output form: string values return
+/// their byte length (NUL excluded); numeric values return 8 (the
+/// little-endian `u64` written, even for small values like `1`).
 /// `buf` must be writable for `buf.len()` bytes.
 #[must_use]
 pub fn boot_arg(name: &str, buf: &mut [u8]) -> Option<usize> {
@@ -552,20 +557,25 @@ pub fn boot_arg(name: &str, buf: &mut [u8]) -> Option<usize> {
             return None;
         }
         fixed.get_mut(..bytes.len())?.copy_from_slice(bytes);
-        let mut size: i32 = i32::try_from(buf.len()).unwrap_or(i32::MAX);
+        let max_len = i32::try_from(buf.len()).unwrap_or(i32::MAX);
         // SAFETY: `fixed` is a live NUL-terminated C string for the call;
-        // `buf` is writable for `size` bytes; size is in/out per XNU API.
-        let found = unsafe {
-            PE_parse_boot_argn(
-                fixed.as_ptr().cast(),
-                buf.as_mut_ptr().cast(),
-                core::ptr::addr_of_mut!(size),
-            )
-        };
-        if found != 0 && size > 0 {
-            usize::try_from(size).ok().filter(|v| *v <= buf.len())
+        // `buf` is writable for `max_len` bytes (max_len passed by value).
+        let found =
+            unsafe { PE_parse_boot_argn(fixed.as_ptr().cast(), buf.as_mut_ptr().cast(), max_len) };
+        if found == 0 {
+            return None;
+        }
+        // Written form: NUL-terminated printable string, or a numeric
+        // u64 (XNU getval chooses). Empty buffer = presence-only probe.
+        let nul_at = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        let printable = nul_at > 0
+            && buf
+                .get(..nul_at)
+                .is_some_and(|s| s.iter().all(|&b| (0x20..=0x7e).contains(&b)));
+        if printable {
+            Some(nul_at)
         } else {
-            None
+            Some(buf.len().min(8))
         }
     }
 }

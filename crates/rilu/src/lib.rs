@@ -753,8 +753,8 @@ unsafe extern "C" fn kmod_start(_ki: *mut KmodInfo, _data: *mut c_void) -> i32 {
     // Debug bisection (VM test): rilu.phasea=0 skips Phase A + allocator self-test.
     {
         let mut probe = [0u8; 8];
-        if rilu_murky::boot_arg("rilu.phasea", &mut probe) == Some(1)
-            && probe.first().copied() == Some(b'0')
+        if rilu_murky::boot_arg("rilu.phasea", &mut probe).is_some()
+            && matches!(probe.first().copied(), Some(b'0' | 0))
         {
             // SAFETY: IOLog with a string literal is always valid.
             unsafe {
