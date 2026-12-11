@@ -670,6 +670,29 @@ impl HostBackend for Sim {
         Ok(())
     }
 
+    fn hook_create(
+        &self,
+        _token: u32,
+        _hook_id: u32,
+        _callback: usize,
+        _arg: usize,
+    ) -> Result<u32, Status> {
+        // No kernel text/trampolines in the simulator.
+        Err(Status::UNSUPPORTED)
+    }
+
+    fn hook_enable(&self, _token: u32, _handle: u32) -> Result<(), Status> {
+        Err(Status::UNSUPPORTED)
+    }
+
+    fn hook_disable(&self, _token: u32, _handle: u32) -> Result<(), Status> {
+        Err(Status::UNSUPPORTED)
+    }
+
+    fn hook_remove(&self, _token: u32, _handle: u32) -> Result<(), Status> {
+        Err(Status::UNSUPPORTED)
+    }
+
     fn file_read(&self, token: u32, path: &str, out: &mut [u8]) -> Result<usize, Status> {
         self.require(token, rilu_abi::CAP_FILE_READ)?;
         let st = self.state.borrow();

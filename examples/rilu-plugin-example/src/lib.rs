@@ -36,6 +36,23 @@ const FILE_CANDIDATES: [(&str, &str, &str); 4] = [
 #[derive(Debug, Default)]
 pub struct Example {
     patched: bool,
+    hook: Option<HookHandle>,
+}
+
+/// `cs_validate_range` count-and-call-original hook (ADR-0014 proof):
+/// forwards to the original implementation unchanged.
+#[allow(clippy::too_many_arguments)] // mirrors the target signature
+fn cs_range_cb(
+    _arg: usize,
+    orig: CsValidateRangeOrig<'_>,
+    blobs: usize,
+    pager: usize,
+    offset: u64,
+    data: usize,
+    size: usize,
+    tainted: *mut u32,
+) -> u32 {
+    orig(blobs, pager, offset, data, size, tainted)
 }
 
 #[rilu_plugin(
@@ -61,6 +78,18 @@ impl Plugin for Example {
     }
 
     fn on_patcher_ready(&mut self, ctx: &mut Context<'_>) -> Result<()> {
+        // Typed-hook proof (ADR-0014): arm cs_validate_range count-and-
+        // call-original. Shim logs HOOK-FIRED on first invocation.
+        match ctx.hook_cs_validate_range(cs_range_cb, 0) {
+            Ok(handle) => match ctx.hook_enable(handle) {
+                Ok(()) => {
+                    self.hook = Some(handle);
+                    ctx.log_info("PLUGIN-HOOK-ARMED");
+                }
+                Err(_) => ctx.log_info("PLUGIN-HOOK-ARMFAIL"),
+            },
+            Err(_) => ctx.log_info("PLUGIN-HOOK-FAIL"),
+        }
         let version_sym = ctx.symbol(&["_version"])?;
         let mut expected = [0u8; 1];
         ctx.read(version_sym, 0, &mut expected)?;
@@ -197,6 +226,9 @@ impl Plugin for Example {
     }
 
     fn on_stop(&mut self, ctx: &mut Context<'_>) -> Result<()> {
+        if let Some(handle) = self.hook.take() {
+            ctx.hook_remove(handle)?;
+        }
         ctx.revert_all()
     }
 }

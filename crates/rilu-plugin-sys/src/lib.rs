@@ -244,6 +244,149 @@ impl SysBackend {
     fn host_or_unsupported(&self) -> Result<&'static HostApiV1, Status> {
         self.host.ok_or(Status::UNSUPPORTED)
     }
+
+    fn hook_op(&self, token: u32, handle: u32, op: HookOp) -> Result<(), Status> {
+        let host = self.host_or_unsupported()?;
+        let table = host.hooks;
+        if table.is_null() {
+            return Err(Status::UNSUPPORTED);
+        }
+        // SAFETY: bootstrap-validated host table.
+        let table_ref = unsafe { &*table };
+        let f = match op {
+            HookOp::Enable => table_ref.enable,
+            HookOp::Disable => table_ref.disable,
+            HookOp::Remove => table_ref.remove,
+        };
+        let Some(f) = f else {
+            return Err(Status::UNSUPPORTED);
+        };
+        // SAFETY: HookApiV1 op signatures per ABI (token, handle) -> Status.
+        let st = unsafe { f(token, handle) };
+        if st.is_error() { Err(st) } else { Ok(()) }
+    }
+}
+
+/// Which `HookApiV1` operation `hook_op` dispatches.
+#[derive(Debug, Clone, Copy)]
+enum HookOp {
+    Enable,
+    Disable,
+    Remove,
+}
+
+/// `cs_validate_range` shim slots: (callback addr, user arg) claimed
+/// by `SysBackend::hook_create` for hook id 0. The detour stub calls
+/// `shim_cs_validate_range(orig, slot, target args...)`.
+static HOOK_SLOT_CB: [core::sync::atomic::AtomicUsize; 4] = [
+    core::sync::atomic::AtomicUsize::new(0),
+    core::sync::atomic::AtomicUsize::new(0),
+    core::sync::atomic::AtomicUsize::new(0),
+    core::sync::atomic::AtomicUsize::new(0),
+];
+/// User arg per slot.
+static HOOK_SLOT_ARG: [core::sync::atomic::AtomicUsize; 4] = [
+    core::sync::atomic::AtomicUsize::new(0),
+    core::sync::atomic::AtomicUsize::new(0),
+    core::sync::atomic::AtomicUsize::new(0),
+    core::sync::atomic::AtomicUsize::new(0),
+];
+/// First-fire flags per slot (serial marker once per slot).
+static HOOK_SLOT_FIRED: [core::sync::atomic::AtomicBool; 4] = [
+    core::sync::atomic::AtomicBool::new(false),
+    core::sync::atomic::AtomicBool::new(false),
+    core::sync::atomic::AtomicBool::new(false),
+    core::sync::atomic::AtomicBool::new(false),
+];
+
+fn hook_slot_claim(callback: usize, arg: usize) -> Option<usize> {
+    for (slot, cell) in HOOK_SLOT_CB.iter().enumerate() {
+        if cell
+            .compare_exchange(
+                0,
+                callback,
+                core::sync::atomic::Ordering::AcqRel,
+                core::sync::atomic::Ordering::Acquire,
+            )
+            .is_ok()
+        {
+            if let Some(arg_cell) = HOOK_SLOT_ARG.get(slot) {
+                arg_cell.store(arg, core::sync::atomic::Ordering::Release);
+            }
+            return Some(slot);
+        }
+    }
+    None
+}
+
+/// `SysV` address of the `cs_validate_range` shim (detour target).
+#[allow(clippy::as_conversions)] // fn ptr -> usize is the ABI representation
+fn shim_addr() -> usize {
+    shim_cs_validate_range as *const () as usize
+}
+
+/// Detour shim for `cs_validate_range` (hook id 0): forwards to the
+/// registered author callback with a safe call-original closure.
+/// Invoked from the murky detour stub with `SysV` args shifted by the
+/// two leading shim args (orig trampoline, slot).
+#[allow(clippy::too_many_arguments)] // mirrors target signature + shim args
+extern "C" fn shim_cs_validate_range(
+    orig: usize,
+    slot: usize,
+    blobs: usize,
+    pager: usize,
+    offset: u64,
+    data: usize,
+    size: usize,
+    tainted: *mut u32,
+) -> u32 {
+    let (cb_addr, user_arg) = match (HOOK_SLOT_CB.get(slot), HOOK_SLOT_ARG.get(slot)) {
+        (Some(cb), Some(a)) => (
+            cb.load(core::sync::atomic::Ordering::Acquire),
+            a.load(core::sync::atomic::Ordering::Acquire),
+        ),
+        _ => (0, 0),
+    };
+    if cb_addr == 0 {
+        // No author callback (should not happen): call original directly.
+        // SAFETY: orig is the host-built trampoline for this target.
+        let f: unsafe extern "C" fn(usize, usize, u64, usize, usize, *mut u32) -> u32 = unsafe {
+            core::mem::transmute::<
+                usize,
+                unsafe extern "C" fn(usize, usize, u64, usize, usize, *mut u32) -> u32,
+            >(orig)
+        };
+        // SAFETY: orig trampoline is a valid SysV function for this target.
+        return unsafe { f(blobs, pager, offset, data, size, tainted) };
+    }
+    if let Some(fired) = HOOK_SLOT_FIRED.get(slot)
+        && !fired.swap(true, core::sync::atomic::Ordering::AcqRel)
+    {
+        rilu_murky::serial_write(b"HOOK-FIRED\n");
+    }
+    let orig_fn = move |b: usize, p: usize, o: u64, d: usize, s: usize, t: *mut u32| -> u32 {
+        // SAFETY: orig is the host-built trampoline (relocated prologue +
+        // jump back); calling it with the target's own args is sound.
+        let f: unsafe extern "C" fn(usize, usize, u64, usize, usize, *mut u32) -> u32 = unsafe {
+            core::mem::transmute::<
+                usize,
+                unsafe extern "C" fn(usize, usize, u64, usize, usize, *mut u32) -> u32,
+            >(orig)
+        };
+        // SAFETY: per trampoline contract above.
+        unsafe { f(b, p, o, d, s, t) }
+    };
+    let cb: rilu_plugin::CsValidateRangeCallback =
+        // SAFETY: cb_addr came from a CsValidateRangeCallback fn pointer
+        // registered through SysBackend::hook_create (same ABI in practice:
+        // Rust fn pointer with (usize, &dyn Fn, ...) — the dyn closure is
+        // constructed here from orig, matching the registered type).
+        unsafe {
+            core::mem::transmute::<usize, rilu_plugin::CsValidateRangeCallback>(cb_addr)
+        };
+    cb(
+        user_arg, &orig_fn, blobs, pager, offset, data, size, tainted,
+    )
 }
 
 fn str_ref(s: &str) -> StrRef {
@@ -557,6 +700,49 @@ impl HostBackend for SysBackend {
         // SAFETY: signature per ABI (token, StrRef, SliceRef) reads value for the call.
         let st = unsafe { set(token, str_ref(name), slice) };
         if st.is_error() { Err(st) } else { Ok(()) }
+    }
+
+    fn hook_create(
+        &self,
+        token: u32,
+        hook_id: u32,
+        callback: usize,
+        arg: usize,
+    ) -> Result<u32, Status> {
+        let host = self.host_or_unsupported()?;
+        let table = host.hooks;
+        if table.is_null() {
+            return Err(Status::UNSUPPORTED);
+        }
+        // SAFETY: bootstrap-validated host table.
+        let table_ref = unsafe { &*table };
+        let Some(create) = table_ref.create else {
+            return Err(Status::UNSUPPORTED);
+        };
+        // cs_validate_range (id 0) goes through the shim slot table so
+        // the author callback receives a safe call-original handle.
+        let (host_callback, host_arg) = if hook_id == 0 {
+            let slot = hook_slot_claim(callback, arg).ok_or(Status::NO_MEMORY)?;
+            (shim_addr(), slot)
+        } else {
+            (callback, arg)
+        };
+        let mut out = 0u32;
+        // SAFETY: HookApiV1::create per ABI (token, id, callback, arg, out).
+        let st = unsafe { create(token, hook_id, host_callback, host_arg, &raw mut out) };
+        if st.is_error() { Err(st) } else { Ok(out) }
+    }
+
+    fn hook_enable(&self, token: u32, handle: u32) -> Result<(), Status> {
+        self.hook_op(token, handle, HookOp::Enable)
+    }
+
+    fn hook_disable(&self, token: u32, handle: u32) -> Result<(), Status> {
+        self.hook_op(token, handle, HookOp::Disable)
+    }
+
+    fn hook_remove(&self, token: u32, handle: u32) -> Result<(), Status> {
+        self.hook_op(token, handle, HookOp::Remove)
     }
 
     fn file_read(&self, token: u32, path: &str, out: &mut [u8]) -> Result<usize, Status> {
