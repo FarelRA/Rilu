@@ -474,12 +474,26 @@ extern "C" fn shim_cs_validate_page(
         unsafe { orig_target(vp, pager, offset, data, validated, tainted, nx) };
         return;
     }
-    // DIAG BISECT: trampoline + 7-arg forwarding only, no path/callback.
+    // DIAG BISECT 5: skip orig entirely; preset proven success outs.
     if diag_n <= 3000 {
         hp_log(b"HP-DIRECT ", diag_n);
     }
-    // SAFETY: per trampoline contract above.
-    unsafe { orig_target(vp, pager, offset, data, validated, tainted, nx) };
+    if !validated.is_null() {
+        // SAFETY: diag preset of the target's own out-param.
+        unsafe { *validated = 15 };
+    }
+    if !tainted.is_null() {
+        // SAFETY: diag preset of the target's own out-param.
+        unsafe { *tainted = 0 };
+    }
+    if !nx.is_null() {
+        // SAFETY: diag preset of the target's own out-param.
+        unsafe { *nx = 0 };
+    }
+    if diag_n <= 3000 {
+        hp_log(b"HP-DIRECTDONE ", diag_n);
+    }
+    return;
     {
         // DIAG: read back out-params + first data word after orig (anomaly-only log).
         let (v, t, n) = if validated.is_null() || tainted.is_null() || nx.is_null() {
