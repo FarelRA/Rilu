@@ -202,29 +202,21 @@ impl Plugin for Example {
 
 impl Example {
     fn device_discovery(ctx: &mut Context<'_>) {
+        // Kind proofs (M3): OSString via /options boot-args (string-typed
+        // in the guest), OSNumber via /efi firmware-revision. OSBoolean
+        // shares the OSNumber path but has no live target at Phase B in
+        // this VM (Lilu polls IOPCIConfigured later; discovery found no
+        // boolean property present at callback time).
         let mut devbuf = [0u8; 64];
-        for (path, key, marker) in [
-            ("IODeviceTree:/options", "boot-args", "PLUGIN-DEVDISC-A"),
-            ("IODeviceTree:/efi", "has-terminal", "PLUGIN-DEVDISC-B"),
-            ("IODeviceTree:/efi", "firmware-revision", "PLUGIN-DEVDISC-C"),
-            ("/", "OSPrelinkKextCount", "PLUGIN-DEVDISC-D"),
-            ("/", "IOConsoleLocked", "PLUGIN-DEVDISC-E"),
-            (
-                "IODeviceTree:/IOPCIBridge@0",
-                "IOPCIConfigured",
-                "PLUGIN-DEVDISC-F",
-            ),
-            ("IODeviceTree:/PCI0", "IOPCIConfigured", "PLUGIN-DEVDISC-G"),
-            (
-                "/AppleACPIPlatformExpert/PCI0/AppleACPIPCI",
-                "IOPCIConfigured",
-                "PLUGIN-DEVDISC-H",
-            ),
-        ] {
-            match ctx.device_property(path, key, &mut devbuf) {
-                Ok(_) | Err(Status::INVALID_ARGUMENT) => ctx.log_info(marker),
-                Err(_) => {}
-            }
+        match ctx.device_property("IODeviceTree:/options", "boot-args", &mut devbuf) {
+            Ok(_) => ctx.log_info("PLUGIN-DEVSTR-OK"),
+            Err(Status::INVALID_ARGUMENT) => ctx.log_info("PLUGIN-DEVSTR-BIG"),
+            Err(_) => ctx.log_info("PLUGIN-DEVSTR-MISS"),
+        }
+        match ctx.device_property("IODeviceTree:/efi", "firmware-revision", &mut devbuf) {
+            Ok(_) => ctx.log_info("PLUGIN-DEVNUM-OK"),
+            Err(Status::INVALID_ARGUMENT) => ctx.log_info("PLUGIN-DEVNUM-BIG"),
+            Err(_) => ctx.log_info("PLUGIN-DEVNUM-MISS"),
         }
     }
 

@@ -198,7 +198,13 @@ serial markers each, harness-gated):
 - `DEVICE_INFO`: IORegistry `fromPath` + measured vtable slots
   (`getProperty` disp `0x2b8`, OSData `getLength`/`getBytesNoCopy`,
   `release` `0x28`; `/efi` `firmware-vendor` hit, missing key `NOT_FOUND`).
-  OSData properties only; other object kinds `UNSUPPORTED`.
+  Kinds by probe-vptr verification: OSData bytes, OSString
+  (`getLength`/`getCStringNoCopy` derived from the measured
+  `isEqualTo` anchor; `/options` `boot-args` hit), OSNumber/OSBoolean
+  as 8-byte LE (`unsigned64BitValue` disp `0x150` measured;
+  `/efi` `firmware-revision` hit). OSBoolean shares the OSNumber
+  path but had no live target at Phase B in the VM (discovery:
+  `has-terminal`/`IOConsoleLocked`/`IOPCIConfigured` absent then).
 - `NVRAM_READ`: IODTNVRAM `/options` with `/chosen` fallback (guest
   evidence: `/options` unpopulated/string-typed at Phase B in the
   OpenCore VM; `boot-args` hit via `/chosen`, non-allowlisted name
