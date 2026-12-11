@@ -64,29 +64,46 @@ impl Plugin for CryptexFixup {
             ctx.log_info("CRYPT-SKIP");
             return Ok(());
         };
-        let mut expected = [0u8; 5];
-        if ctx.read(sym, 0, &mut expected).is_err() {
+        let mut entry = [0u8; 15];
+        if ctx.read(sym, 0, &mut entry).is_err() {
             ctx.log_info("CRYPT-FAIL-READ");
             return Ok(());
         }
-        // xor eax,eax; ret; nop; nop — _authenticate_root_hash := 0.
-        let replacement = [0x31u8, 0xC0, 0xC3, 0x90, 0x90];
-        let patched = ctx.patch(
-            Patch::bytes(sym, 0, &expected, &replacement)
-                .in_kext(kext.id())
-                .description("cryptexfixup: _authenticate_root_hash returns 0"),
-        );
-        match patched {
-            Ok(_) => {
-                self.patched = true;
-                ctx.log_info("CRYPT-PATCHED");
+        // The host requires whole-instruction patch ranges on text.
+        // Entry instruction boundaries vary per build: try increasing
+        // lengths (ret at byte 3 makes the tail unreachable) until the
+        // host accepts. Validation failures stage nothing.
+        let mut last_status = Status::INVALID_ARGUMENT;
+        for len in 3..=15usize {
+            let Some(expected) = entry.get(..len) else {
+                break;
+            };
+            let mut replacement = [0x90u8; 15];
+            if let Some(head) = replacement.get_mut(..3) {
+                head.copy_from_slice(&[0x31, 0xC0, 0xC3]);
             }
-            Err(Status::MISMATCH) => ctx.log_info("CRYPT-FAIL-MISMATCH"),
-            Err(Status::UNSUPPORTED) => ctx.log_info("CRYPT-FAIL-UNSUPPORTED"),
-            Err(Status::INVALID_ARGUMENT) => ctx.log_info("CRYPT-FAIL-INVALID"),
-            Err(Status::NOT_FOUND) => ctx.log_info("CRYPT-FAIL-NOTFOUND"),
-            Err(_) => ctx.log_info("CRYPT-FAIL-OTHER"),
+            let Some(replacement) = replacement.get(..len) else {
+                break;
+            };
+            match ctx.patch(
+                Patch::bytes(sym, 0, expected, replacement)
+                    .in_kext(kext.id())
+                    .description("cryptexfixup: _authenticate_root_hash returns 0"),
+            ) {
+                Ok(_) => {
+                    self.patched = true;
+                    ctx.log_info("CRYPT-PATCHED");
+                    return Ok(());
+                }
+                Err(Status::INVALID_ARGUMENT) => {}
+                Err(e) => {
+                    last_status = e;
+                    break;
+                }
+            }
         }
+        let _ = last_status;
+        ctx.log_info("CRYPT-FAIL");
         Ok(())
     }
 
