@@ -10,6 +10,32 @@ name: VM manual test
 # everything is fetched from pinned public sources at run time.
 
 on:
+  workflow_call:
+    inputs:
+      timeout_seconds:
+        required: false
+        default: "600"
+        type: string
+      strip_personality:
+        required: false
+        default: false
+        type: boolean
+      bootargs_extra:
+        required: false
+        default: ""
+        type: string
+      inject_rilu:
+        required: false
+        default: true
+        type: boolean
+      mode:
+        required: false
+        default: "inject"
+        type: string
+      macos:
+        required: false
+        default: "26"
+        type: string
   workflow_dispatch:
     inputs:
       timeout_seconds:

@@ -8,10 +8,10 @@ permissions:
   contents: read
 
 # Release policy (testing-and-ci §9.3, ADR-0013): publish jobs declare
-# `needs: vm`. Without a configured self-hosted Intel DUT (label
-# `rilu-vm`) the vm job cannot complete and nothing publishes — that is
-# the gate working as intended, not a broken pipeline. Draft release is
-# promoted by a human; CI never auto-publishes.
+# `needs: vm`. The vm job calls the GitHub-hosted KVM pipeline
+# (vm-manual.yml) on the tagged commit; publish cannot run unless the
+# full serial-marker proof passes there. Draft release is promoted
+# by a human; CI never auto-publishes.
 
 jobs:
   build:
@@ -53,18 +53,13 @@ jobs:
             dist/package
 
   vm:
-    # Self-hosted Intel DUT (OpenCore VM or lab Mac). Scenarios:
-    # cold boot, example plugin patch/revert, mismatch, refuse-unload,
-    # clean unload (testing-and-ci §8.1). Needs RILU_VM_HOST secrets on
-    # the runner; `rilu-host vm status` is the smoke check.
-    runs-on: [self-hosted, intel, rilu-vm]
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: VM smoke check
-        run: cargo +1.100.1 run -p rilu-host -- vm status
+    # VM gate: the proven GitHub-hosted KVM pipeline (vm-manual.yml).
+    # This is the same serial-marker proof used for the macOS matrix;
+    # publish below cannot run unless it passes on the tagged commit.
+    uses: ./.github/workflows/vm-manual.yml
+    with:
+      macos: "26"
+      timeout_seconds: "600"
 
   publish:
     needs: [build, vm]

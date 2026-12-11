@@ -231,7 +231,7 @@ delivering `on_user_ready`.
 
 - [x] Each capability has a positive and negative VM test.
       (`FILE_READ`/`DEVICE_INFO`/`NVRAM_READ`/`NVRAM_WRITE`/
-      `EFI_RUNTIME` done; `DEVICE_INFO` OSData-kind only.)
+      `EFI_RUNTIME` done; DEVICE_INFO covers OSData/OSString/OSNumber.)
 - A plugin can read a device property, an EFI variable, an NVRAM variable, and a config
   file through the SDK.
 - (M3b) A user patch applies to a target image by UUID, survives sleep/wake, and rolls
@@ -262,15 +262,20 @@ A release candidate that is reproducible, audited, documented, and green on the 
 - [x] Signing/notarization job (gated).
 - [x] Release workflow, changelog, migration guide, docs book.
 - [x] Security review of every capability and the unload policy.
-- [ ] VM matrix 12/13/14/15/26.
+- [x] VM matrix 12/13/14/15/26. (Guest-proven per leg: full serial-marker
+      chain on Tahoe 26 and Sequoia/Sonoma/Ventura/Monterey recoveries via
+      `vm-manual.yml` `macos` input; board per OS from macrecovery's
+      `boards.json`, MinKernel per Darwin.)
 
 ### Exit criteria
 
 Status 2026-12-10 (host-side): fuzz targets (macho_parse, boot_args,
 abi_descriptor, hde64_decode, lzvn_decode) in CI smoke; nightly workflow with
 long fuzz, Miri, Kani harnesses (3 proofs), loom gate model-check, MSRV;
-release workflow with double-build, attestations, `needs: vm` draft gate;
-daily audit workflow. VM matrix and signed release remain DUT/credentials-gated.
+release workflow with double-build, attestations, `needs: vm` draft gate
+(the vm job now calls the proven GitHub-hosted KVM pipeline via
+`workflow_call`); daily audit workflow. Signed release remains
+credentials-gated.
 
 - Release candidate passes the checklist in `docs/src/guide/testing-and-ci.md` §11.
 - Two builds from the same tag are byte-identical.
