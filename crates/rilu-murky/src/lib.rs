@@ -827,6 +827,7 @@ impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
             let allocation =
                 <KernelAlloc as core::alloc::Allocator>::allocate(&KernelAlloc, layout)
                     .map_err(|_| rilu_abi::Status::NO_MEMORY)?;
+            serial_write(b"QUA-ALLOC\n");
             let state_ptr: *mut RendezvousState = allocation.cast::<u8>().as_ptr().cast();
             // SAFETY: fresh allocation sized for RendezvousState; writing
             // the initial value once, before any sharing.
@@ -841,7 +842,9 @@ impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
             // SAFETY: state_ptr stays valid until the guard frees it after
             // the helper thread signals `done`.
             unsafe {
+                serial_write(b"QUA-PREALLOC\n");
                 let param = thread_call_allocate();
+                serial_write(b"QUA-TCALLOC\n");
                 if param.is_null() {
                     <KernelAlloc as core::alloc::Allocator>::deallocate(
                         &KernelAlloc,
