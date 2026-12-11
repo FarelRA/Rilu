@@ -100,6 +100,15 @@ unsafe extern "C" {
     /// XNU `VNOP_READ` (`bsd/vfs/kpi_vfs.c`): dispatch a read through the
     /// vnode ops vector; returns an errno.
     pub fn VNOP_READ(vp: *mut c_void, uio: *mut c_void, ioflag: i32, ctx: *mut c_void) -> i32;
+    /// XNU `vm_allocate` (`mach/vm_map.h` userspace/kernel API): allocate
+    /// pages in `map`. `kernel_map` is the kernel's `vm_map` (extern below).
+    pub fn vm_allocate(map: *mut c_void, addr: *mut u64, size: u64, flags: i32) -> i32;
+    /// XNU `vm_protect`: change protections (`set_maximum` is `boolean_t`).
+    pub fn vm_protect(map: *mut c_void, addr: u64, size: u64, set_maximum: i32, prot: i32) -> i32;
+    /// XNU `vm_deallocate`: release pages from `map`.
+    pub fn vm_deallocate(map: *mut c_void, addr: u64, size: u64) -> i32;
+    /// XNU `kernel_map`: the kernel's `vm_map_t` (pointer variable).
+    pub static kernel_map: *mut c_void;
     /// `OSString::withCString` (`libkern/c++/OSString.h`): probe-object
     /// constructor for kind detection (retained `OSPtr` return in rax).
     #[link_name = "_ZN8OSString11withCStringEPKc"]
@@ -767,6 +776,67 @@ impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
         {
             Err(rilu_abi::Status::UNSUPPORTED)
         }
+    }
+}
+
+/// ADR-0014 spike precondition 1: prove executable kernel memory can
+/// be allocated from a kext on this boot — `vm_allocate` a page in
+/// `kernel_map`, write a 6-byte stub (`mov eax,42; ret`), protect
+/// R+X, execute it, deallocate. Returns the stub's return value (42).
+/// Thread context only (`vm_allocate` may sleep). Host-mock:
+/// `UNSUPPORTED` (no firmware/kernel VM to prove against).
+///
+/// # Errors
+/// `UNSUPPORTED` host-mock/non-`x86_64`/missing `kernel_map`, `IO` on
+/// VM API failure or unexpected stub result.
+pub fn exec_mem_spike() -> Result<u32, rilu_abi::Status> {
+    #[cfg(feature = "host-mock")]
+    {
+        Err(rilu_abi::Status::UNSUPPORTED)
+    }
+    #[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+    {
+        use rilu_abi::Status;
+        // SAFETY: kernel_map is the live kernel vm_map pointer variable.
+        let map = unsafe { core::ptr::read(core::ptr::addr_of!(kernel_map)) };
+        if map.is_null() {
+            return Err(Status::UNSUPPORTED);
+        }
+        let mut addr: u64 = 0;
+        // SAFETY: vm_allocate writes the chosen address through `addr`;
+        // flags VM_FLAGS_ANYWHERE=1, size one x86_64 page.
+        let kr = unsafe { vm_allocate(map, &raw mut addr, 4096, 1) };
+        if kr != 0 || addr == 0 {
+            return Err(Status::IO);
+        }
+        // SAFETY: addr..addr+4096 is a fresh writable allocation owned here.
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                [0xB8u8, 42, 0, 0, 0, 0xC3].as_ptr(),
+                addr as *mut u8,
+                6,
+            );
+        }
+        // VM_PROT_READ|VM_PROT_EXECUTE = 1|4; set_maximum=0.
+        // SAFETY: addr/size describe the live allocation above.
+        let kr = unsafe { vm_protect(map, addr, 4096, 0, 1 | 4) };
+        if kr != 0 {
+            // SAFETY: addr from the successful vm_allocate above.
+            unsafe { vm_deallocate(map, addr, 4096) };
+            return Err(Status::IO);
+        }
+        let f: unsafe extern "C" fn() -> u32 =
+            // SAFETY: addr holds our stub: mov eax,42; ret (6 bytes, R+X).
+            unsafe { core::mem::transmute::<u64, unsafe extern "C" fn() -> u32>(addr) };
+        // SAFETY: stub is self-contained (no args, no memory access).
+        let val = unsafe { f() };
+        // SAFETY: addr from the successful vm_allocate above.
+        unsafe { vm_deallocate(map, addr, 4096) };
+        if val == 42 { Ok(val) } else { Err(Status::IO) }
+    }
+    #[cfg(all(not(feature = "host-mock"), not(target_arch = "x86_64")))]
+    {
+        Err(rilu_abi::Status::UNSUPPORTED)
     }
 }
 

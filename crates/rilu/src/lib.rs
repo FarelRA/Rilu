@@ -772,6 +772,21 @@ unsafe extern "C" fn kmod_start(_ki: *mut KmodInfo, _data: *mut c_void) -> i32 {
             IOLog(c"rilu: WARN allocator self-test OOM, continuing degraded\n".as_ptr());
         }
     }
+    // ADR-0014 spike precondition 1: executable-memory proof at load
+    // time. Non-fatal: typed hooks are spike-gated, v1 does not need it.
+    match rilu_murky::exec_mem_spike() {
+        Ok(_) => rilu_murky::serial_write(b"RILU-EXECMEM-OK\n"),
+        Err(e) => {
+            rilu_murky::serial_write(b"RILU-EXECMEM-FAIL\n");
+            // SAFETY: IOLog with a string literal is always valid.
+            unsafe {
+                IOLog(
+                    c"rilu: WARN exec-mem spike failed (status %u), continuing\n".as_ptr(),
+                    e.raw(),
+                );
+            }
+        }
+    }
     // Phase A (ADR-0012): boot args, kernel image, symbols, kext list.
     // Essential failures fail the load (KERN_FAILURE); `rilu.off`
     // disables patching but loads inert for observability.
