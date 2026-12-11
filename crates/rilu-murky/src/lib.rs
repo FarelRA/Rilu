@@ -1679,26 +1679,14 @@ impl rilu_pristine::services::NvramBackend for MurkyNvramBackend {
 #[cfg(not(feature = "host-mock"))]
 fn murky_nvram_set(name: &str, value: &[u8]) -> Result<(), rilu_abi::Status> {
     use rilu_abi::Status;
-    // SAFETY: probe bytes are stack/key storage for the calls below;
-    // plane global read per device-backend contract.
+    // SAFETY: plane global read per device-backend contract.
     let dt_plane = unsafe { core::ptr::read(core::ptr::addr_of!(gIODTPlane)) };
     if dt_plane.is_null() {
         return Err(Status::UNSUPPORTED);
     }
-    let mut entry = murky_plane_lookup(b"/options\0", dt_plane);
-    if entry.is_null() {
-        serial_write(b"NVSET-ENTRY-CHOSEN\n");
-        entry = murky_plane_lookup(b"/chosen\0", dt_plane);
-    } else {
-        serial_write(b"NVSET-ENTRY-OPTIONS\n");
-    }
-    if entry.is_null() {
-        return Err(Status::NOT_FOUND);
-    }
     let mut ckey = [0u8; 257];
     let kb = name.as_bytes();
     if kb.len() > 256 || kb.contains(&0) {
-        murky_release(entry);
         return Err(Status::INVALID_ARGUMENT);
     }
     if let Some(dst) = ckey.get_mut(..kb.len()) {
@@ -1710,29 +1698,50 @@ fn murky_nvram_set(name: &str, value: &[u8]) -> Result<(), rilu_abi::Status> {
     let data = unsafe { cpp::osdata_with_bytes(value.as_ptr().cast::<c_void>(), len_u32) };
     if data.is_null() {
         serial_write(b"NVSET-DATA-NULL\n");
-        murky_release(entry);
         return Err(Status::IO);
     }
     serial_write(b"NVSET-DATA-OK\n");
-    let set_prop: unsafe extern "C" fn(*mut c_void, *const i8, *mut c_void) -> bool =
-        // SAFETY: slot 0x268 measured as setProperty(const char*, OSObject*).
-        unsafe {
-            core::mem::transmute::<
-                u64,
-                unsafe extern "C" fn(*mut c_void, *const i8, *mut c_void) -> bool,
-            >(vcall_at(entry, SLOT_SET_PROPERTY))
-        };
-    // SAFETY: entry retained from fromPath; ckey NUL-terminated stack
-    // storage; data is a live retained OSData for the call.
-    let ok = unsafe { set_prop(entry, ckey.as_ptr().cast::<i8>(), data) };
-    serial_write(if ok {
-        b"NVSET-RET-1\n"
-    } else {
-        b"NVSET-RET-0\n"
-    });
+    let mut entry_seen = false;
+    let mut ok = false;
+    // /options is the platform source (Lilu NVStorage::write shape);
+    // guest evidence: its setProperty refused boot-args (returned
+    // false) in the OpenCore VM while /chosen accepts the write.
+    for path in [b"/options\0".as_slice(), b"/chosen\0".as_slice()] {
+        let entry = murky_plane_lookup(path, dt_plane);
+        if entry.is_null() {
+            continue;
+        }
+        entry_seen = true;
+        serial_write(b"NVSET-TRY\n");
+        let set_prop: unsafe extern "C" fn(*mut c_void, *const i8, *mut c_void) -> bool =
+            // SAFETY: slot 0x268 measured as setProperty(const char*, OSObject*).
+            unsafe {
+                core::mem::transmute::<
+                    u64,
+                    unsafe extern "C" fn(*mut c_void, *const i8, *mut c_void) -> bool,
+                >(vcall_at(entry, SLOT_SET_PROPERTY))
+            };
+        // SAFETY: entry retained from fromPath; ckey NUL-terminated stack
+        // storage; data is a live retained OSData for the call.
+        ok = unsafe { set_prop(entry, ckey.as_ptr().cast::<i8>(), data) };
+        serial_write(if ok {
+            b"NVSET-RET-1\n"
+        } else {
+            b"NVSET-RET-0\n"
+        });
+        murky_release(entry);
+        if ok {
+            break;
+        }
+    }
     murky_release(data);
-    murky_release(entry);
-    if ok { Ok(()) } else { Err(Status::IO) }
+    if ok {
+        Ok(())
+    } else if entry_seen {
+        Err(Status::IO)
+    } else {
+        Err(Status::NOT_FOUND)
+    }
 }
 
 /// File backend over the vnode KPI (Lilu `kern_file.cpp` pattern).
