@@ -423,6 +423,16 @@ extern "C" fn shim_cs_validate_page(
         unsafe { orig_target(vp, pager, offset, data, validated, tainted, nx) };
         return;
     }
+    // DIAG BISECT: trampoline + 7-arg forwarding only, no path/callback.
+    if diag_n <= 3000 {
+        hp_log(b"HP-DIRECT ", diag_n);
+    }
+    // SAFETY: per trampoline contract above.
+    unsafe { orig_target(vp, pager, offset, data, validated, tainted, nx) };
+    if diag_n <= 3000 {
+        hp_log(b"HP-DIRECTDONE ", diag_n);
+    }
+    return;
     if !HOOKPAGE_FIRED.swap(true, core::sync::atomic::Ordering::AcqRel) {
         rilu_murky::serial_write(b"HOOKPAGE-FIRED\n");
     }
