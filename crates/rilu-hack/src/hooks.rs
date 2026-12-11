@@ -100,31 +100,6 @@ pub fn create(
     // exec page lands outside rel32 range of the target.
     let plan = rilu_pristine::trampoline::plan_trampoline_prologue(&entry, 12)?;
     let prologue = entry.get(..plan.copy_len).ok_or(Status::INVALID_ARGUMENT)?;
-    // DIAG: dump copied prologue bytes for offline disassembly.
-    {
-        rilu_murky::serial_write(b"HK-PRO ");
-        for b in prologue {
-            let hi = b >> 4;
-            let lo = b & 0xF;
-            let mut pair = [b'0'; 2];
-            if let Some(slot) = pair.first_mut() {
-                *slot = if hi < 10 {
-                    b'0'.saturating_add(hi)
-                } else {
-                    b'a'.saturating_add(hi.saturating_sub(10))
-                };
-            }
-            if let Some(slot) = pair.get_mut(1) {
-                *slot = if lo < 10 {
-                    b'0'.saturating_add(lo)
-                } else {
-                    b'a'.saturating_add(lo.saturating_sub(10))
-                };
-            }
-            rilu_murky::serial_write(&pair);
-        }
-        rilu_murky::serial_write(b"\n");
-    }
     let (page_addr, layout) = rilu_murky::build_trampoline(prologue, target_addr, callback, arg)?;
     let detour_addr = page_addr
         .checked_add(u64::try_from(layout.detour_offset).unwrap_or(u64::MAX))

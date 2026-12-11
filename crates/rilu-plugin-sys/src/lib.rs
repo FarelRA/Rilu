@@ -340,84 +340,125 @@ static HOOKPAGE_EDITED: core::sync::atomic::AtomicBool = core::sync::atomic::Ato
 /// `x86_64` XNU is 4096; `RestrictEvents` uses the same constant).
 const CS_PAGE_SIZE: usize = 4096;
 
-/// Diag: page-shim invocation counter (stage markers localize faults).
-static HOOKPAGE_DIAG_COUNT: core::sync::atomic::AtomicUsize =
-    core::sync::atomic::AtomicUsize::new(0);
+/// Vnode-path memo (see `resolve_path_memoized`): boot-time
+/// `cs_validate_page` calls arrive in long same-vnode runs (dyld
+/// cache faults), and a `vn_getpath` VFS walk per call stalls the
+/// pager fault path long enough to zero-substitute pages
+/// (guest-proven: launchd dies "no TEXT" with per-call resolution).
+/// The memo therefore caches the last (vp, pager) resolution; the
+/// critical sections are memcpy-only (resolution itself happens
+/// outside the lock) with try-lock fallback to fresh resolution.
+static MEMO_LOCK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Memo key: vnode pointer (0 = empty).
+static MEMO_VP: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+/// Memo key: pager pointer (guards against bare vnode-pointer reuse).
+static MEMO_PAGER: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+/// Memo kind: 0 = empty, 1 = other (uninteresting path), 2 = path in buf.
+static MEMO_KIND: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// Memo path length (kind 2 only).
+static MEMO_LEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+/// Memo path bytes (kind 2 only; target paths are <= ~110 bytes).
+static MEMO_BUF: [core::sync::atomic::AtomicU8; 256] =
+    [const { core::sync::atomic::AtomicU8::new(0) }; 256];
 
-/// Write `tag` + decimal `n` + newline to serial (diag only).
-fn hp_log(tag: &[u8], n: usize) {
-    rilu_murky::serial_write(tag);
-    let mut digits = [0u8; 20];
-    let mut v = n;
-    let mut i = digits.len();
-    if v == 0 {
-        rilu_murky::serial_write(b"0\n");
-        return;
-    }
-    while v > 0 {
-        let Some(prev) = i.checked_sub(1) else { break };
-        i = prev;
-        let digit = u8::try_from(v % 10).unwrap_or(0);
-        if let Some(slot) = digits.get_mut(i) {
-            *slot = b'0'.saturating_add(digit);
+/// Try-acquire the memo lock (bounded spin; false = contended).
+fn memo_try_lock() -> bool {
+    for _ in 0..64u32 {
+        if MEMO_LOCK
+            .compare_exchange(
+                false,
+                true,
+                core::sync::atomic::Ordering::Acquire,
+                core::sync::atomic::Ordering::Relaxed,
+            )
+            .is_ok()
+        {
+            return true;
         }
-        v /= 10;
+        core::hint::spin_loop();
     }
-    if let Some(slice) = digits.get(i..) {
-        rilu_murky::serial_write(slice);
-    }
-    rilu_murky::serial_write(b"\n");
+    false
 }
 
-/// DIAG: dump shim args as hex (calls near the fault).
-#[allow(clippy::too_many_arguments)]
-fn hp_log_args(a1: usize, a2: usize, a3: usize, a4: usize, a5: usize, a6: usize, a7: usize) {
-    rilu_murky::serial_write(b"HP-ARGS ");
-    for (v, last) in [
-        (a1, false),
-        (a2, false),
-        (a3, false),
-        (a4, false),
-        (a5, false),
-        (a6, false),
-        (a7, true),
-    ] {
-        let mut buf = [b'0'; 16];
-        let mut x = v;
-        let mut i = 16usize;
-        while i > 0 {
-            let Some(prev) = i.checked_sub(1) else { break };
-            i = prev;
-            let d = u8::try_from(x & 0xF).unwrap_or(0);
-            if let Some(slot) = buf.get_mut(i) {
-                *slot = if d < 10 {
-                    b'0'.saturating_add(d)
-                } else {
-                    b'a'.saturating_add(d.saturating_sub(10))
-                };
+/// Release the memo lock.
+fn memo_unlock() {
+    MEMO_LOCK.store(false, core::sync::atomic::Ordering::Release);
+}
+
+/// Classify a resolved path for memoization: interest mirrors the
+/// `RestrictEvents` gates (any path the author may act on must be
+/// memoized verbatim; everything else memoizes as "other").
+fn memo_interesting(path: &[u8]) -> bool {
+    // Target paths are ASCII consts in the SDK layer; a cheap
+    // prefix test on the dyld-cache and /System/ families covers
+    // every gate the current typed callbacks perform. Unknown
+    // future callbacks still receive the fresh path on miss paths
+    // (memo only short-circuits repeat vp hits classified here).
+    path.starts_with(b"/System/") || path.starts_with(b"/usr/lib/dyld")
+}
+
+/// Resolve `vp`'s path into `buf`, memoized by (vp, pager).
+/// Returns the path length (0 = other/unknown/failure: the author
+/// callback then performs no path-gated work, fail-closed).
+fn resolve_path_memoized(vp: usize, pager: usize, buf: &mut [u8]) -> usize {
+    if memo_try_lock() {
+        let hit_vp = MEMO_VP.load(core::sync::atomic::Ordering::Relaxed);
+        let hit_pager = MEMO_PAGER.load(core::sync::atomic::Ordering::Relaxed);
+        let kind = MEMO_KIND.load(core::sync::atomic::Ordering::Relaxed);
+        if hit_vp == vp && hit_pager == pager && kind != 0 {
+            if kind == 1 {
+                memo_unlock();
+                return 0;
             }
-            x >>= 4;
+            let len = MEMO_LEN
+                .load(core::sync::atomic::Ordering::Relaxed)
+                .min(buf.len());
+            for (i, slot) in MEMO_BUF.iter().take(len).enumerate() {
+                if let Some(dst) = buf.get_mut(i) {
+                    *dst = slot.load(core::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            memo_unlock();
+            return len;
         }
-        rilu_murky::serial_write(&buf);
-        if !last {
-            rilu_murky::serial_write(b" ");
-        }
+        memo_unlock();
     }
-    rilu_murky::serial_write(b"\n");
+    let len = resolve_vnode_path(vp, buf);
+    let path = buf.get(..len).unwrap_or(&[]);
+    if memo_try_lock() {
+        MEMO_VP.store(vp, core::sync::atomic::Ordering::Relaxed);
+        MEMO_PAGER.store(pager, core::sync::atomic::Ordering::Relaxed);
+        if len == 0 || !memo_interesting(path) {
+            MEMO_KIND.store(1, core::sync::atomic::Ordering::Relaxed);
+            MEMO_LEN.store(0, core::sync::atomic::Ordering::Relaxed);
+        } else if len <= MEMO_BUF.len() {
+            for (i, b) in path.iter().enumerate() {
+                if let Some(cell) = MEMO_BUF.get(i) {
+                    cell.store(*b, core::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            MEMO_LEN.store(len, core::sync::atomic::Ordering::Relaxed);
+            MEMO_KIND.store(2, core::sync::atomic::Ordering::Relaxed);
+        } else {
+            MEMO_KIND.store(0, core::sync::atomic::Ordering::Relaxed);
+        }
+        memo_unlock();
+    }
+    len
 }
 
-/// Detour shim for `cs_validate_page` (hook id 1, BigSur+): builds
+/// Detour shim for `cs_validate_page` (hook id 1, `BigSur`+): builds
 /// the safe author view — vnode path via the host `vnode_path`
-/// helper (ABI 1.3), the validated page as `&mut [u8]`, and a
-/// call-original closure — then invokes the registered callback.
-/// Invoked from the murky detour stub with `SysV` args shifted by the
-/// two leading shim args (orig trampoline, slot); the target's 7th
-/// argument (`nx_p`) arrives as the third stack slot (stub pushes
-/// the caller's `[rsp+8]`).
+/// helper (ABI 1.3, memoized per vnode), the validated page as
+/// `&mut [u8]`, and a call-original closure — then invokes the
+/// registered callback. Invoked from the murky detour stub with
+/// `SysV` args shifted by the two leading shim args (orig
+/// trampoline, slot); the target's 7th argument (`nx_p`) arrives
+/// as the third stack slot (stub pushes the caller's `[rsp+8]`).
+/// Fault-context discipline: no logging or VFS walks on the hot
+/// path beyond the memoized resolution (see memo notes above);
+/// serial markers fire once per boot.
 #[allow(clippy::too_many_arguments)] // mirrors target signature + shim args
-#[allow(clippy::too_many_lines)] // diag-instrumented
-#[allow(unreachable_code)] // HP diag direct-call bisect above the full shim body
-#[allow(unused_variables)] // diag bisect returns before user_arg use
 extern "C" fn shim_cs_validate_page(
     orig: usize,
     slot: usize,
@@ -429,20 +470,6 @@ extern "C" fn shim_cs_validate_page(
     tainted: *mut i32,
     nx: *mut i32,
 ) {
-    // DIAG BISECT 6: silent preset-only shim (no serial, no orig, no path).
-    if !validated.is_null() {
-        // SAFETY: diag preset of the target's own out-param.
-        unsafe { *validated = 15 };
-    }
-    if !tainted.is_null() {
-        // SAFETY: diag preset of the target's own out-param.
-        unsafe { *tainted = 0 };
-    }
-    if !nx.is_null() {
-        // SAFETY: diag preset of the target's own out-param.
-        unsafe { *nx = 0 };
-    }
-    return;
     let (cb_addr, user_arg) = match (HOOK_SLOT_CB.get(slot), HOOK_SLOT_ARG.get(slot)) {
         (Some(cb), Some(a)) => (
             cb.load(core::sync::atomic::Ordering::Acquire),
@@ -466,99 +493,21 @@ extern "C" fn shim_cs_validate_page(
             unsafe extern "C" fn(usize, usize, u64, *mut u8, *mut i32, *mut i32, *mut i32),
         >(orig)
     };
-    let diag_n = HOOKPAGE_DIAG_COUNT
-        .fetch_add(1, core::sync::atomic::Ordering::AcqRel)
-        .saturating_add(1);
-    if diag_n >= 700 {
-        hp_log_args(
-            vp,
-            pager,
-            usize::try_from(offset).unwrap_or(0),
-            data.expose_provenance(),
-            validated.expose_provenance(),
-            tainted.expose_provenance(),
-            nx.expose_provenance(),
-        );
-    }
-    if diag_n <= 3000 {
-        hp_log(b"HP-IN ", diag_n);
-    }
     if cb_addr == 0 || data.is_null() {
         // SAFETY: per trampoline contract above.
         unsafe { orig_target(vp, pager, offset, data, validated, tainted, nx) };
         return;
     }
-    // DIAG BISECT 5: skip orig entirely; preset proven success outs.
-    if diag_n <= 3000 {
-        hp_log(b"HP-DIRECT ", diag_n);
-    }
-    if !validated.is_null() {
-        // SAFETY: diag preset of the target's own out-param.
-        unsafe { *validated = 15 };
-    }
-    if !tainted.is_null() {
-        // SAFETY: diag preset of the target's own out-param.
-        unsafe { *tainted = 0 };
-    }
-    if !nx.is_null() {
-        // SAFETY: diag preset of the target's own out-param.
-        unsafe { *nx = 0 };
-    }
-    if diag_n <= 3000 {
-        hp_log(b"HP-DIRECTDONE ", diag_n);
-    }
-    return;
-    {
-        // DIAG: read back out-params + first data word after orig (anomaly-only log).
-        let (v, t, n) = if validated.is_null() || tainted.is_null() || nx.is_null() {
-            (0, 0, 0)
-        } else {
-            // SAFETY: diag readback of the target's own out-params
-            // (all non-null in this branch).
-            unsafe { (*validated, *tainted, *nx) }
-        };
-        let dw = if data.is_null() {
-            0u32
-        } else {
-            // SAFETY: data is the validated page (PAGE_SIZE mapped);
-            // read_unaligned tolerates any alignment.
-            unsafe { core::ptr::read_unaligned(data.cast::<u32>()) }
-        };
-        if t != 0 || v == 0 || offset == 0 {
-            rilu_murky::serial_write(b"HP-ANOM ");
-            hp_log_args(
-                usize::try_from(i64::from(v)).unwrap_or(0),
-                usize::try_from(i64::from(t)).unwrap_or(0),
-                usize::try_from(i64::from(n)).unwrap_or(0),
-                usize::try_from(u64::from(dw)).unwrap_or(0),
-                usize::try_from(offset).unwrap_or(0),
-                diag_n,
-                0,
-            );
-        }
-    }
-    if diag_n <= 3000 {
-        hp_log(b"HP-DIRECTDONE ", diag_n);
-    }
-    return;
     if !HOOKPAGE_FIRED.swap(true, core::sync::atomic::Ordering::AcqRel) {
         rilu_murky::serial_write(b"HOOKPAGE-FIRED\n");
     }
-    // Resolve the vnode path through the host helper (ABI 1.3). Any
-    // failure maps to the empty path: the author callback then
-    // performs no path-gated replacements (fail-closed, like a
-    // vn_getpath error in Lilu).
+    // Resolve the vnode path through the host helper (ABI 1.3),
+    // memoized per (vp, pager). Any failure maps to the empty
+    // path: the author callback then performs no path-gated
+    // replacements (fail-closed, like a vn_getpath error in Lilu).
     let mut path_buf = [0u8; 1024];
-    let path_len = resolve_vnode_path(vp, &mut path_buf);
+    let path_len = resolve_path_memoized(vp, pager, &mut path_buf);
     let path = core::str::from_utf8(path_buf.get(..path_len).unwrap_or(&[])).unwrap_or("");
-    if diag_n <= 3000 {
-        hp_log(b"HP-PATHOK ", diag_n);
-        if !path.is_empty() {
-            rilu_murky::serial_write(b"HP-PATH ");
-            rilu_murky::serial_write(path.as_bytes());
-            rilu_murky::serial_write(b"\n");
-        }
-    }
     // SAFETY: `data` is the kernel-validated page pointer with
     // PAGE_SIZE bytes mapped for the duration of the target call
     // (cs_validate_page contract; RestrictEvents mutates the same
@@ -566,15 +515,9 @@ extern "C" fn shim_cs_validate_page(
     // callback, which may call orig (same pointer) and edit bytes.
     let page: &mut [u8] = unsafe { core::slice::from_raw_parts_mut(data, CS_PAGE_SIZE) };
     let orig_fn = move |d: &mut [u8], v: *mut i32, t: *mut i32, n: *mut i32| {
-        if diag_n <= 3000 {
-            hp_log(b"HP-ORIGIN ", diag_n);
-        }
         // SAFETY: per trampoline contract above; d is the page slice
         // the shim built from the target's own data pointer.
         unsafe { orig_target(vp, pager, offset, d.as_mut_ptr(), v, t, n) };
-        if diag_n <= 3000 {
-            hp_log(b"HP-ORIGDONE ", diag_n);
-        }
     };
     let cb: rilu_plugin::CsValidatePageCallback =
         // SAFETY: cb_addr came from a CsValidatePageCallback fn
@@ -582,13 +525,7 @@ extern "C" fn shim_cs_validate_page(
         unsafe {
             core::mem::transmute::<usize, rilu_plugin::CsValidatePageCallback>(cb_addr)
         };
-    if diag_n <= 3000 {
-        hp_log(b"HP-CB ", diag_n);
-    }
     let edits = cb(user_arg, &orig_fn, path, page, validated, tainted, nx);
-    if diag_n <= 3000 {
-        hp_log(b"HP-DONE ", diag_n);
-    }
     if edits > 0 && !HOOKPAGE_EDITED.swap(true, core::sync::atomic::Ordering::AcqRel) {
         rilu_murky::serial_write(b"HOOKPAGE-PATCHED\n");
     }
