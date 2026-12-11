@@ -482,30 +482,25 @@ extern "C" fn shim_cs_validate_page(
     unsafe { orig_target(vp, pager, offset, data, validated, tainted, nx) };
     if diag_n >= 700 {
         // DIAG: read back out-params + first data word after orig.
-        // SAFETY: pointers are the target's own out-params (non-null
-        // checked loosely: skip nulls); data points at a mapped page.
-        let v = if validated.is_null() {
-            -1
+        let (v, t, n) = if validated.is_null() || tainted.is_null() || nx.is_null() {
+            (0, 0, 0)
         } else {
-            unsafe { *validated }
+            // SAFETY: diag readback of the target's own out-params
+            // (all non-null in this branch).
+            unsafe { (*validated, *tainted, *nx) }
         };
-        let t = if tainted.is_null() {
-            -1
-        } else {
-            unsafe { *tainted }
-        };
-        let n = if nx.is_null() { -1 } else { unsafe { *nx } };
         let dw = if data.is_null() {
-            0
+            0u32
         } else {
-            // SAFETY: data is the validated page (PAGE_SIZE mapped).
-            u64::from(unsafe { *data.cast::<u32>() })
+            // SAFETY: data is the validated page (PAGE_SIZE mapped);
+            // read_unaligned tolerates any alignment.
+            unsafe { core::ptr::read_unaligned(data.cast::<u32>()) }
         };
         hp_log_args(
-            u64::try_from(v).unwrap_or(0) as usize,
-            u64::try_from(t).unwrap_or(0) as usize,
-            u64::try_from(n).unwrap_or(0) as usize,
-            usize::try_from(dw).unwrap_or(0),
+            usize::try_from(i64::from(v)).unwrap_or(0),
+            usize::try_from(i64::from(t)).unwrap_or(0),
+            usize::try_from(i64::from(n)).unwrap_or(0),
+            usize::try_from(u64::from(dw)).unwrap_or(0),
             0,
             0,
             0,
