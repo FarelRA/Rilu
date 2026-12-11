@@ -106,6 +106,9 @@ grep -qx "PLUGIN-KEVT-UUIDNZ" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # missing-key NOT_FOUND (exact line; WRONGSTATUS variants must not pass).
 grep -qE "PLUGIN-DEV-(OK|BIG)" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "PLUGIN-DEV-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# Device kinds: OSString (options/boot-args) + OSNumber (efi/firmware-revision).
+grep -qE "PLUGIN-DEVSTR-(OK|BIG)" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+grep -qE "PLUGIN-DEVNUM-(OK|BIG)" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # NVRAM read: allowlisted variable hit (OK/BIG) + policy NOT_FOUND (exact).
 grep -qE "PLUGIN-NVRAM-(OK|BIG)" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "PLUGIN-NVRAM-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0
