@@ -39,7 +39,7 @@
 //! - Live gated execution (`revcpuname=` in the VM) is not
 //!   guest-proven: mutating shared-cache pages in the pager fault
 //!   path risks revalidation mismatch under emulation (the same
-//!   mutation is RestrictEvents' normal mode on hardware, where
+//!   mutation is `RestrictEvents`' normal mode on hardware, where
 //!   cache pages stay resident). The ungated hook proof plus the
 //!   in-guest self-test cover the logic; treat gated execution
 //!   as hardware-parity only until a resident-cache VM proves it.
