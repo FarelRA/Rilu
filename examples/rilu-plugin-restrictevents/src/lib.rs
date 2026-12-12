@@ -298,7 +298,7 @@ fn cs_page_cb(
     tainted: *mut i32,
     nx: *mut i32,
 ) -> u32 {
-    let _ = (path, data);
+    let _ = path;
     orig(data, validated, tainted, nx);
     0 // DIAG12 orig only
 }
