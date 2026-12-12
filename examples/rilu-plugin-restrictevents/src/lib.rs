@@ -134,6 +134,9 @@ static CPU_REPL: [AtomicU8; CPU_REPL_CAP] = [const { AtomicU8::new(0) }; CPU_REP
 static CPU_REPL_LEN: AtomicUsize = AtomicUsize::new(0);
 
 /// Snapshot the live configuration statics.
+// Out-of-line (fault-path stack budget: inlined into the callback
+// frame, snapshot+perform growth kills launchd — bisect-proven).
+#[inline(never)]
 fn snapshot_config() -> RevConfig {
     // Fault-context cheap path: the 49-cell brand copy runs only
     // when a CPU replacement is actually configured (the common
@@ -241,6 +244,8 @@ fn is_shared_cache_path(path: &str) -> bool {
 /// on a validated page. Returns the number of replacement sites
 /// patched (the branch taken; `> 0` means an edit happened).
 #[allow(dead_code)] // diag19
+// Out-of-line: see snapshot_config (callback frame must stay small).
+#[inline(never)]
 fn perform_replacements(path: &str, data: &mut [u8], cfg: &RevConfig) -> u32 {
     let model = cfg.model_pair();
     if let Some((find, repl)) = model
