@@ -32,6 +32,10 @@
 //! - A brand longer than the find string is refused (the safe
 //!   helper never writes past the match, unlike Lilu's blind
 //!   `memcpy` of `replaceSize` bytes).
+//! - Replacement gates are packed into one word at arm/probe
+//!   time; the callback checks only that word (fault-path stack
+//!   budget, guest-proven). Model selection lands at Phase B, so
+//!   validations before Phase B are not patched.
 //!
 //! This crate is pristine safe Rust: `#![forbid(unsafe_code)]`,
 //! depends only on `rilu-plugin`. Entry code lives in the
@@ -133,8 +137,24 @@ static CPU_REPL: [AtomicU8; CPU_REPL_CAP] = [const { AtomicU8::new(0) }; CPU_REP
 /// Valid CPU replacement length (0 = patching inactive).
 static CPU_REPL_LEN: AtomicUsize = AtomicUsize::new(0);
 
+/// Packed gate word: `true` when any replacement gate is active
+/// (maintained by `refresh_gate` at arm/probe time). The callback
+/// checks only this one word — fault-path stack/time budget is
+/// guest-proven tight (callback frames beyond ~150 bytes total
+/// added stack kill launchd; see shim notes).
+static GATE_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Recompute `GATE_ACTIVE` from the configuration statics
+/// (mirrors `perform_replacements`' gate conditions exactly).
+fn refresh_gate() {
+    let active = MODEL_IDX.load(Ordering::Acquire) != 0
+        || NEEDS_MEM.load(Ordering::Acquire)
+        || ENABLE_DISK.load(Ordering::Acquire)
+        || CPU_REPL_LEN.load(Ordering::Acquire) > 0;
+    GATE_ACTIVE.store(active, Ordering::Release);
+}
+
 /// Snapshot the live configuration statics.
-#[allow(dead_code)] // diag24
 fn snapshot_config() -> RevConfig {
     // Fault-context cheap path: the 49-cell brand copy runs only
     // when a CPU replacement is actually configured (the common
@@ -241,7 +261,6 @@ fn is_shared_cache_path(path: &str) -> bool {
 /// The original's `performReplacements`: path-gated find/replace
 /// on a validated page. Returns the number of replacement sites
 /// patched (the branch taken; `> 0` means an edit happened).
-#[allow(dead_code)] // diag19
 // Out-of-line: see snapshot_config (callback frame must stay small).
 #[inline(never)]
 fn perform_replacements(path: &str, data: &mut [u8], cfg: &RevConfig) -> u32 {
@@ -288,6 +307,14 @@ fn perform_replacements(path: &str, data: &mut [u8], cfg: &RevConfig) -> u32 {
     0
 }
 
+/// Gated perform entry (out-of-line: keeps the callback frame
+/// minimal; snapshot materializes only on this cold path).
+#[inline(never)]
+fn perform_gated(path: &str, data: &mut [u8]) -> u32 {
+    let cfg = snapshot_config();
+    perform_replacements(path, data, &cfg)
+}
+
 /// `cs_validate_page` hook callback (the `BigSur`+ routing): call
 /// the original first, then perform replacements — exactly the
 /// original handler order.
@@ -302,13 +329,12 @@ fn cs_page_cb(
     nx: *mut i32,
 ) -> u32 {
     orig(data, validated, tainted, nx);
-    let cfg = snapshot_config();
-    let _ = path;
-    // DIAG25: gate compares only, perform not called from callback.
-    if cfg.model_idx == 0 && !cfg.needs_mem && !cfg.enable_disk && cfg.cpu_repl_len == 0 {
+    // Fault-path budget: one atomic load decides; the common
+    // (ungated) case returns without touching path or data.
+    if !GATE_ACTIVE.load(Ordering::Acquire) {
         return 0;
     }
-    0
+    perform_gated(path, data)
 }
 
 /// `RestrictEvents` plugin state.
@@ -395,6 +421,7 @@ impl Plugin for RestrictEvents {
                 CPU_REPL_LEN.store(total, Ordering::Release);
             }
         }
+        refresh_gate();
 
         match ctx.hook_cs_validate_page(cs_page_cb, 0) {
             Ok(handle) => match ctx.hook_enable(handle) {
@@ -489,6 +516,7 @@ impl RestrictEvents {
             }
             _ => ctx.log_info("REV-VENDOR-MISS"),
         }
+        refresh_gate();
     }
 
     /// Guest self-test of the pure replacement logic on synthetic
