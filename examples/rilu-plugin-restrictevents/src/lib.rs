@@ -134,6 +134,7 @@ static CPU_REPL: [AtomicU8; CPU_REPL_CAP] = [const { AtomicU8::new(0) }; CPU_REP
 static CPU_REPL_LEN: AtomicUsize = AtomicUsize::new(0);
 
 /// Snapshot the live configuration statics.
+#[allow(dead_code)] // diag24
 fn snapshot_config() -> RevConfig {
     // Fault-context cheap path: the 49-cell brand copy runs only
     // when a CPU replacement is actually configured (the common
@@ -301,6 +302,7 @@ fn cs_page_cb(
     nx: *mut i32,
 ) -> u32 {
     orig(data, validated, tainted, nx);
+    let _ = path;
     // DIAG24: one atomic load, no snapshot struct.
     if MODEL_IDX.load(Ordering::Acquire) == 999 {
         return 1;
