@@ -300,12 +300,12 @@ fn cs_page_cb(
 ) -> u32 {
     orig(data, validated, tainted, nx);
     let cfg = snapshot_config();
-    let _ = (&cfg, data, path);
-    if is_shared_cache_path("") {
-        // DIAG20 empty-string check
+    let _ = (&cfg, data);
+    // DIAG21: read a single path byte only.
+    if path.as_bytes().first() == Some(&b'/') {
         return 1;
     }
-    0 // DIAG19 cache-check only
+    0
 }
 
 /// `RestrictEvents` plugin state.
