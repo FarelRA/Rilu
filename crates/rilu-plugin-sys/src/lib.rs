@@ -365,7 +365,7 @@ static MEMO_LEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsi
 /// Accessed only under `MEMO_LOCK`.
 static MEMO_BYTES: MemoBytes = MemoBytes(core::cell::UnsafeCell::new([0; 256]));
 
-/// `Sync` wrapper for `MEMO_BYTES` (lock-guarded; see MEMO_LOCK).
+/// `Sync` wrapper for `MEMO_BYTES` (lock-guarded; see `MEMO_LOCK`).
 struct MemoBytes(core::cell::UnsafeCell<[u8; 256]>);
 
 // SAFETY: every access to the inner bytes happens under MEMO_LOCK.
