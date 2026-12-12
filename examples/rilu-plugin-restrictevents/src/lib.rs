@@ -36,6 +36,13 @@
 //!   time; the callback checks only that word (fault-path stack
 //!   budget, guest-proven). Model selection lands at Phase B, so
 //!   validations before Phase B are not patched.
+//! - Live gated execution (`revcpuname=` in the VM) is not
+//!   guest-proven: mutating shared-cache pages in the pager fault
+//!   path risks revalidation mismatch under emulation (the same
+//!   mutation is `RestrictEvents`' normal mode on hardware, where
+//!   cache pages stay resident). The ungated hook proof plus the
+//!   in-guest self-test cover the logic; treat gated execution
+//!   as hardware-parity only until a resident-cache VM proves it.
 //!
 //! This crate is pristine safe Rust: `#![forbid(unsafe_code)]`,
 //! depends only on `rilu-plugin`. Entry code lives in the
