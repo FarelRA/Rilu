@@ -302,10 +302,11 @@ fn cs_page_cb(
     nx: *mut i32,
 ) -> u32 {
     orig(data, validated, tainted, nx);
+    let cfg = snapshot_config();
     let _ = path;
-    // DIAG24: one atomic load, no snapshot struct.
-    if MODEL_IDX.load(Ordering::Acquire) == 999 {
-        return 1;
+    // DIAG25: gate compares only, perform not called from callback.
+    if cfg.model_idx == 0 && !cfg.needs_mem && !cfg.enable_disk && cfg.cpu_repl_len == 0 {
+        return 0;
     }
     0
 }
