@@ -1597,21 +1597,49 @@ fn murky_device_property_inner(
             is_number = nvptr == prop_vptr;
         }
         serial_write(b"DB-NUMPROBE\n");
+        // OSBoolean singleton identity/value: withBoolean returns
+        // the kOSBooleanTrue/kOSBooleanFalse immortals. Their
+        // probes are deliberately NOT released (releasing can drop
+        // an immortal's refcount toward destruction — guest-crash
+        // suspect on first dispatch), and their value is read by
+        // pointer identity rather than a virtual call: the
+        // inherited unsigned64BitValue slot call on a singleton
+        // crashed the guest (DB-VAL64 localized).
+        let mut bool_value: Option<u64> = None;
         if !is_number {
             // SAFETY: scalar argument only; returns retained OSBoolean or null.
-            let bprobe = unsafe { osboolean_with_boolean(true) };
-            if !bprobe.is_null() {
-                // SAFETY: bprobe is a live OSObject; first qword is the vptr.
-                let bvptr = unsafe { core::ptr::read(bprobe.cast::<*const u8>()) };
-                // Deliberately NOT released: withBoolean(true) returns
-                // the kOSBooleanTrue singleton; releasing it can drop
-                // the immortal's refcount toward destruction
-                // (guest-proven crash on first OSBoolean dispatch).
-                // The one retained reference simply leaks.
-                is_number = bvptr == prop_vptr;
+            let btrue = unsafe { osboolean_with_boolean(true) };
+            if !btrue.is_null() {
+                // SAFETY: btrue is a live OSObject; first qword is the vptr.
+                let bvptr = unsafe { core::ptr::read(btrue.cast::<*const u8>()) };
+                if bvptr == prop_vptr {
+                    if prop == btrue {
+                        bool_value = Some(1);
+                    } else {
+                        // SAFETY: scalar argument only; kOSBooleanFalse singleton.
+                        let bfalse = unsafe { osboolean_with_boolean(false) };
+                        if !bfalse.is_null() && prop == bfalse {
+                            bool_value = Some(0);
+                        } else {
+                            // Non-singleton OSBoolean (deserialization
+                            // exotic): fall through to the slot call.
+                            is_number = true;
+                        }
+                    }
+                }
             }
         }
         serial_write(b"DB-VAL64\n");
+        if let Some(val) = bool_value {
+            murky_release(entry);
+            if out.len() < 8 {
+                return Ok(rilu_pristine::services::BackendRead::TooSmall(8));
+            }
+            if let Some(dst) = out.get_mut(..8) {
+                dst.copy_from_slice(&val.to_le_bytes());
+            }
+            return Ok(rilu_pristine::services::BackendRead::Done(8));
+        }
         if is_number {
             let get64: unsafe extern "C" fn(*mut c_void) -> u64 =
                 // SAFETY: slot 0x150 measured OSNumber::unsigned64BitValue.
