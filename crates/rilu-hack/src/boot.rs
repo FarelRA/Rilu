@@ -291,14 +291,16 @@ pub fn phase_b() {
 /// the baseline).
 fn kstop_selftest() {
     use rilu_pristine::journal::PatchKind;
-    rilu_murky::serial_write(b"KS-START\n");
+    // NOTE: capability check inlined — `capability_has` itself
+    // takes the HOST lock, and nesting it here deadlocks the
+    // non-recursive spinlock (guest-proven hang).
     let token = with_host(|state: &mut HostState| {
         state
             .plugins
             .iter()
             .find(|r| {
                 r.state == crate::registry::PluginState::Active
-                    && crate::registry::capability_has(r.token, rilu_abi::CAP_KERNEL_PATCH) != 0
+                    && r.granted & rilu_abi::CAP_KERNEL_PATCH == rilu_abi::CAP_KERNEL_PATCH
             })
             .map(|r| r.token)
     });
@@ -306,7 +308,6 @@ fn kstop_selftest() {
         rilu_murky::serial_write(b"RILU-KSTOP-SKIP\n");
         return;
     };
-    rilu_murky::serial_write(b"KS-TOKEN\n");
     let addr = with_host(|state: &mut HostState| -> Option<u64> {
         let table = state.symbols.as_ref()?;
         let img = state.image.as_ref()?;
@@ -330,7 +331,6 @@ fn kstop_selftest() {
     }
     let before = crate::patch::live_patch_count();
     let replacement = [expected.first().copied().unwrap_or(0).wrapping_add(1)];
-    rilu_murky::serial_write(b"KS-READ\n");
     match crate::patch::apply(
         token,
         addr,
@@ -341,7 +341,6 @@ fn kstop_selftest() {
         false,
     ) {
         Ok(id) => {
-            rilu_murky::serial_write(b"KS-APPLIED\n");
             if crate::patch::unload_refused()
                 && crate::patch::live_patch_count() == before.saturating_add(1)
             {
