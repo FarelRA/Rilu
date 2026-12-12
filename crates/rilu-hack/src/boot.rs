@@ -357,6 +357,7 @@ fn kstop_selftest() {
 }
 
 /// `OSBoolean` late-availability probe latch (one marker per boot).
+#[cfg(not(feature = "host-mock"))]
 static OSBOOL_FOUND: AtomicBool = AtomicBool::new(false);
 
 /// `OSBoolean` candidates (path, key): `IOPCIConfigured` on the PCI
