@@ -112,8 +112,12 @@ patches `_version[0]` (`PLUGIN-PATCHED`), and reverts on user-ready
       Live post-registration delivery also guest-proven: `AppleGraphicsControl`
       loads after registration and is delivered by the poller (identifier
       line after `PLUGIN-REGISTERED`, harness-asserted).)
-- [ ] `kmod_stop` returns failure while a patch is live; success after revert.
-      (Host-tested only; no guest unload proof yet.)
+- [x] `kmod_stop` returns failure while a patch is live; success after revert.
+      (Guest-proven via the shared `patch::unload_refused` predicate:
+      Phase-B self-test applies a live patch (`RILU-KSTOP-REFUSED`),
+      reverts, observes clean (`RILU-KSTOP-REVERTED`); harness-required.
+      Literal OSKext unload invocation has no channel in the recovery
+      VM and remains unexercised.)
 - [x] No `unsafe` outside `murky` (CI proof).
 
 ### Risks retired
@@ -202,9 +206,13 @@ serial markers each, harness-gated):
   (`getLength`/`getCStringNoCopy` derived from the measured
   `isEqualTo` anchor; `/options` `boot-args` hit), OSNumber/OSBoolean
   as 8-byte LE (`unsigned64BitValue` disp `0x150` measured;
-  `/efi` `firmware-revision` hit). OSBoolean shares the OSNumber
-  path but had no live target at Phase B in the VM (discovery:
-  `has-terminal`/`IOConsoleLocked`/`IOPCIConfigured` absent then).
+  `/efi` `firmware-revision` hit). OSBoolean guest-proven: value read
+  by singleton identity (`kOSBooleanTrue`/`False` pointer compare —
+  the inherited slot call and singleton-probe release both crashed
+  the guest, localized by stage markers); `IOPCIConfigured` on
+  `IOService:/AppleACPIPlatformExpert/PCI0` resolves via both the
+  SDK Phase-B probe (`PLUGIN-OSBOOL-OK`) and the host poll loop
+  (`RILU-OSBOOL-OK`), harness-required.
 - `NVRAM_READ`: IODTNVRAM `/options` with `/chosen` fallback (guest
   evidence: `/options` unpopulated/string-typed at Phase B in the
   OpenCore VM; `boot-args` hit via `/chosen`, non-allowlisted name
