@@ -1,5 +1,5 @@
 {
-  "abi": {"major": 1, "minor": 3},
+  "abi": {"major": 1, "minor": 4},
   "types": [
     {"name": "KmodInfo", "size": 196, "align": 4, "fields": [{"name": "next", "offset": 0}, {"name": "info_version", "offset": 8}, {"name": "id", "offset": 12}, {"name": "name", "offset": 16}, {"name": "version", "offset": 80}, {"name": "reference_count", "offset": 144}, {"name": "reference_list", "offset": 148}, {"name": "address", "offset": 156}, {"name": "size", "offset": 164}, {"name": "hdr_size", "offset": 172}, {"name": "start", "offset": 180}, {"name": "stop", "offset": 188}]},
     {"name": "AbiVersion", "size": 4, "align": 2, "fields": [{"name": "major", "offset": 0}, {"name": "minor", "offset": 2}]},
@@ -23,7 +23,7 @@
     {"name": "KernelApiV1", "size": 32, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "os_version", "offset": 8}, {"name": "run_mode", "offset": 16}, {"name": "kernel_collection", "offset": 24}]},
     {"name": "SymbolApiV1", "size": 40, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "resolve", "offset": 8}, {"name": "resolve_in_kext", "offset": 16}, {"name": "read", "offset": 24}, {"name": "symbol_size", "offset": 32}]},
     {"name": "PatchRequestV1", "size": 104, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "kind", "offset": 8}, {"name": "flags", "offset": 12}, {"name": "target_kind", "offset": 16}, {"name": "reserved0", "offset": 20}, {"name": "symbol", "offset": 24}, {"name": "kext", "offset": 32}, {"name": "offset", "offset": 40}, {"name": "expected", "offset": 48}, {"name": "replacement", "offset": 64}, {"name": "replacement_symbol", "offset": 80}, {"name": "description", "offset": 88}]},
-    {"name": "PatchApiV1", "size": 32, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "apply", "offset": 8}, {"name": "revert", "offset": 16}, {"name": "revert_all", "offset": 24}]},
+    {"name": "PatchApiV1", "size": 40, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "apply", "offset": 8}, {"name": "revert", "offset": 16}, {"name": "revert_all", "offset": 24}]},
     {"name": "KextApiV1", "size": 32, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "version", "offset": 8}, {"name": "is_loaded", "offset": 16}, {"name": "uuid", "offset": 24}]},
     {"name": "UserPatchRequestV1", "size": 104, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "image_uuid", "offset": 8}, {"name": "flags", "offset": 24}, {"name": "image_name", "offset": 32}, {"name": "segment", "offset": 48}, {"name": "offset", "offset": 64}, {"name": "expected", "offset": 72}, {"name": "replacement", "offset": 88}]},
     {"name": "UserApiV1", "size": 24, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "patch", "offset": 8}, {"name": "revert", "offset": 16}]},

@@ -347,6 +347,27 @@ unsafe extern "C" fn patches_revert_all(token: u32) -> Status {
     status_of(rilu_hack::registry::patch_revert_all(token))
 }
 
+unsafe extern "C" fn patches_lookup(
+    token: u32,
+    kext_id: u64,
+    find: rilu_abi::SliceRef<u8>,
+    repl: rilu_abi::SliceRef<u8>,
+) -> Status {
+    let find_slice =
+        match rilu_murky::validated_slice(find.ptr, find.len, rilu_abi::MAX_PATCH_BYTES) {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+    let repl_slice =
+        match rilu_murky::validated_slice(repl.ptr, repl.len, rilu_abi::MAX_PATCH_BYTES) {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+    status_of(rilu_hack::patch::lookup_patch(
+        token, kext_id, find_slice, repl_slice,
+    ))
+}
+
 fn ident_bytes(id: StrRef) -> Result<alloc::vec::Vec<u8>, Status> {
     let slice = rilu_murky::validated_slice(id.ptr, id.len, rilu_abi::MAX_STR)?;
     Ok(slice.to_vec())
@@ -618,11 +639,12 @@ pub static SYMBOL_API: rilu_abi::SymbolApiV1 = rilu_abi::SymbolApiV1 {
 };
 /// Patch sub-table.
 pub static PATCH_API: rilu_abi::PatchApiV1 = rilu_abi::PatchApiV1 {
-    size: 32,
+    size: 40,
     abi: RILU_ABI_VERSION_CONST,
     apply: Some(patches_apply),
     revert: Some(patches_revert),
     revert_all: Some(patches_revert_all),
+    lookup: Some(patches_lookup),
 };
 /// Kext sub-table.
 pub static KEXT_API: rilu_abi::KextApiV1 = rilu_abi::KextApiV1 {

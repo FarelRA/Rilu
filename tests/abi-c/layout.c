@@ -93,7 +93,7 @@ typedef struct user_patch_request_v1 {
 typedef struct capability_api_v1 { uint32_t size; abi_version abi; void *has; } capability_api_v1;
 typedef struct kernel_api_v1 { uint32_t size; abi_version abi; void *os_version; void *run_mode; void *kernel_collection; } kernel_api_v1;
 typedef struct symbol_api_v1 { uint32_t size; abi_version abi; void *resolve; void *resolve_in_kext; void *read; void *symbol_size; } symbol_api_v1;
-typedef struct patch_api_v1 { uint32_t size; abi_version abi; void *apply; void *revert; void *revert_all; } patch_api_v1;
+typedef struct patch_api_v1 { uint32_t size; abi_version abi; void *apply; void *revert; void *revert_all; void *lookup; } patch_api_v1;
 typedef struct kext_api_v1 { uint32_t size; abi_version abi; void *version; void *is_loaded; void *uuid; } kext_api_v1;
 typedef struct user_api_v1 { uint32_t size; abi_version abi; void *patch; void *revert; } user_api_v1;
 typedef struct device_api_v1 { uint32_t size; abi_version abi; void *get_property; } device_api_v1;
@@ -128,6 +128,7 @@ typedef struct host_api_v1 {
 #define P(T) printf(#T "_size=%zu\n", sizeof(T))
 _Static_assert(sizeof(host_api_v1) == 152, "host_api_v1 size");
 _Static_assert(sizeof(hook_api_v1) == 48, "hook_api_v1 size");
+_Static_assert(sizeof(patch_api_v1) == 40, "patch_api_v1 size");
 _Static_assert(offsetof(host_api_v1, hooks) == 144, "host_api_v1 hooks offset");
 _Static_assert(offsetof(host_api_v1, boot) == 136, "host_api_v1 boot offset");
 _Static_assert(sizeof(plugin_descriptor_v1) == 184, "descriptor size");

@@ -670,6 +670,17 @@ impl HostBackend for Sim {
         Ok(())
     }
 
+    fn lookup_patch(
+        &self,
+        _token: u32,
+        _kext: KextId,
+        _find: &[u8],
+        _repl: &[u8],
+    ) -> Result<(), Status> {
+        // No loaded kext images in the simulator.
+        Err(Status::UNSUPPORTED)
+    }
+
     fn hook_create(
         &self,
         _token: u32,
