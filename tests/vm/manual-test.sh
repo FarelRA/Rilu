@@ -126,6 +126,10 @@ grep -qx "RILU-VNPATH-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "REV-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "HOOKPAGE-FIRED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "REV-SELFTEST-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# kmod_stop refusal predicate (Phase-B self-test): refused while
+# the self-test patch was live, clean after revert.
+grep -qx "RILU-KSTOP-REFUSED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+grep -qx "RILU-KSTOP-REVERTED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # Live post-registration delivery: AppleGraphicsControl loads late
 # (after both registrations); its identifier line must appear after
 # the first PLUGIN-REGISTERED line (polling listener, not snapshot).

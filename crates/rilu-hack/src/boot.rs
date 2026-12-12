@@ -19,6 +19,8 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use rilu_abi::Status;
 use rilu_murky::{KernelAlloc, KernelMemory};
 use rilu_pristine::journal::MemoryAccess;
+#[cfg(not(feature = "host-mock"))]
+use rilu_pristine::services::DeviceBackend;
 
 use crate::image;
 use crate::kext;
@@ -275,7 +277,128 @@ pub fn phase_b() {
     rilu_murky::serial_write(b"RILU-PHASEB-OK\n");
     rilu_murky::log_str(2, "rilu: phase B done (user-ready, root mounted)");
     crate::registry::deliver_user_ready();
+    kstop_selftest();
     start_kext_polling();
+}
+
+/// Guest proof for the `kmod_stop` refusal predicate (ADR-0012):
+/// Phase B has no plugin unload channel in the recovery VM, so
+/// the self-test drives the shared predicate directly — apply a
+/// one-byte data patch as the first kernel-patch-capable active
+/// plugin, observe `unload_refused()`, revert, observe clean.
+/// Runs after `deliver_user_ready` (example plugin already
+/// reverted its own patch; other plugins' live patches count as
+/// the baseline).
+fn kstop_selftest() {
+    use rilu_pristine::journal::PatchKind;
+    let token = with_host(|state: &mut HostState| {
+        state
+            .plugins
+            .iter()
+            .find(|r| {
+                r.state == crate::registry::PluginState::Active
+                    && crate::registry::capability_has(r.token, rilu_abi::CAP_KERNEL_PATCH) != 0
+            })
+            .map(|r| r.token)
+    });
+    let Some(token) = token else {
+        rilu_murky::serial_write(b"RILU-KSTOP-SKIP\n");
+        return;
+    };
+    let addr = with_host(|state: &mut HostState| -> Option<u64> {
+        let table = state.symbols.as_ref()?;
+        let img = state.image.as_ref()?;
+        let entry = table
+            .entries
+            .iter()
+            .find(|e| e.name.as_slice() == b"_version")?;
+        if entry.value == 0 {
+            return None;
+        }
+        Some(img.slide_addr(entry.value))
+    });
+    let Some(addr) = addr else {
+        rilu_murky::serial_write(b"RILU-KSTOP-SKIP\n");
+        return;
+    };
+    let mut expected = [0u8; 1];
+    if KernelMemory.read_bytes(addr, &mut expected).is_err() {
+        rilu_murky::serial_write(b"RILU-KSTOP-FAIL\n");
+        return;
+    }
+    let before = crate::patch::live_patch_count();
+    let replacement = [expected.first().copied().unwrap_or(0).wrapping_add(1)];
+    match crate::patch::apply(
+        token,
+        addr,
+        PatchKind::Bytes,
+        &expected,
+        &replacement,
+        b"kstop selftest",
+        false,
+    ) {
+        Ok(id) => {
+            if crate::patch::unload_refused()
+                && crate::patch::live_patch_count() == before.saturating_add(1)
+            {
+                rilu_murky::serial_write(b"RILU-KSTOP-REFUSED\n");
+            } else {
+                rilu_murky::serial_write(b"RILU-KSTOP-FAILCOUNT\n");
+            }
+            match crate::patch::revert(token, id) {
+                Ok(()) if crate::patch::live_patch_count() == before => {
+                    rilu_murky::serial_write(b"RILU-KSTOP-REVERTED\n");
+                }
+                _ => rilu_murky::serial_write(b"RILU-KSTOP-FAILREVERT\n"),
+            }
+        }
+        Err(_) => rilu_murky::serial_write(b"RILU-KSTOP-FAIL\n"),
+    }
+}
+
+/// `OSBoolean` late-availability probe latch (one marker per boot).
+static OSBOOL_FOUND: AtomicBool = AtomicBool::new(false);
+
+/// `OSBoolean` candidates (path, key): `IOPCIConfigured` on the PCI
+/// root bridge (Lilu polls this exact property) and
+/// `IOConsoleLocked` on the platform expert. Paths span the
+/// IOService/IODeviceTree planes the backend selects between.
+#[cfg(not(feature = "host-mock"))]
+const OSBOOL_CANDIDATES: [(&str, &str); 5] = [
+    ("IOService:/AppleACPIPlatformExpert/PCI0", "IOPCIConfigured"),
+    ("/AppleACPIPlatformExpert/PCI0", "IOPCIConfigured"),
+    (
+        "IODeviceTree:/AppleACPIPlatformExpert/PCI0",
+        "IOPCIConfigured",
+    ),
+    ("IOService:/AppleACPIPlatformExpert", "IOConsoleLocked"),
+    ("/AppleACPIPlatformExpert", "IOConsoleLocked"),
+];
+
+/// One `OSBoolean` probe attempt (no-op once found or host-mock):
+/// late PCI/platform state lands after Phase B, so the kext poll
+/// loop re-probes until a candidate resolves (`Written` or `TooSmall`
+/// from the backend both prove property + OSBoolean kind).
+#[cfg(not(feature = "host-mock"))]
+fn osbool_probe_poll() {
+    if OSBOOL_FOUND.load(Ordering::Acquire) {
+        return;
+    }
+    let backend = rilu_murky::MurkyDeviceBackend;
+    let mut buf = [0u8; 16];
+    for (i, (path, key)) in OSBOOL_CANDIDATES.iter().enumerate() {
+        if backend.property(path, key, &mut buf).is_ok() {
+            OSBOOL_FOUND.store(true, Ordering::Release);
+            rilu_murky::serial_write(b"RILU-OSBOOL-OK\n");
+            let mut marker = *b"RILU-OSBOOL-CAND0\n";
+            let digit = u8::try_from(i).unwrap_or(0);
+            if let Some(slot) = marker.get_mut(18) {
+                *slot = b'0'.saturating_add(digit);
+            }
+            rilu_murky::serial_write(&marker);
+            return;
+        }
+    }
 }
 
 /// Kext-listener poll interval (nanoseconds). Each poll re-enumerates
@@ -302,6 +425,8 @@ fn start_kext_polling() {
 /// One listener poll: enumerate, diff against host state, notify.
 /// Runs on the delayed `thread_call` worker (thread context).
 pub fn poll_kexts() {
+    #[cfg(not(feature = "host-mock"))]
+    osbool_probe_poll();
     if rilu_murky::kmod_list_head_addr() == 0 {
         return; // no list to poll (host-mock / pre-Phase-A)
     }

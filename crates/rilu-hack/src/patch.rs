@@ -164,6 +164,14 @@ pub fn revert_all(owner: u32) -> Result<(), Status> {
     with_host(|state: &mut HostState| state.journal.revert_all(owner, &KernelMemory))
 }
 
+/// `kmod_stop` refusal predicate (ADR-0012): unload is refused
+/// while any journal patch stays live. Shared by the entry glue
+/// and the Phase-B guest self-test (`boot::kstop_selftest`).
+#[must_use]
+pub fn unload_refused() -> bool {
+    live_patch_count() > 0
+}
+
 /// Total live patches. Non-zero ⇒ `kmod_stop` must refuse unload.
 #[must_use]
 pub fn live_patch_count() -> usize {
