@@ -24,6 +24,14 @@ trap 'rm -rf "$TMP"' EXIT
 [[ -f "$TMP/BOOT.img" ]] || die "BOOT.img not found in $ISO"
 cp "$TMP/BOOT.img" "$OUT"
 
+# Grow the FAT image by 64 MiB (five plugin bundles plus the host
+# kext overflow the stock LongQT ESP). Best-effort: if fatresize is
+# unavailable the image stays stock-sized and mcopy will say so.
+if command -v fatresize >/dev/null; then
+    truncate -s +64M "$OUT" || true
+    fatresize -s max "$OUT" >/dev/null 2>&1 || true
+fi
+
 # Control mode: pass the stock LongQT image through untouched.
 if [[ "${SKIP_RILU:-}" == "1" ]]; then
     echo "inject: SKIP_RILU=1 control mode — stock BOOT.img untouched"
