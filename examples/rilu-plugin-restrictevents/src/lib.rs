@@ -305,9 +305,14 @@ fn cs_page_cb(
     let _ = cfg;
     // DIAG15: dummy 2KB stack touch (stack-depth probe).
     let mut dummy = [0u8; 2048];
-    dummy[0] = 1;
-    dummy[2047] = 2;
-    u32::from(dummy[0]) + u32::from(dummy[2047])
+    if let Some(d) = dummy.first_mut() {
+        *d = 1;
+    }
+    if let Some(d) = dummy.get_mut(2047) {
+        *d = 2;
+    }
+    u32::from(dummy.first().copied().unwrap_or(0))
+        .wrapping_add(u32::from(dummy.get(2047).copied().unwrap_or(0)))
 }
 
 /// `RestrictEvents` plugin state.
