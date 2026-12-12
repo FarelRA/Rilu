@@ -134,6 +134,7 @@ static CPU_REPL: [AtomicU8; CPU_REPL_CAP] = [const { AtomicU8::new(0) }; CPU_REP
 static CPU_REPL_LEN: AtomicUsize = AtomicUsize::new(0);
 
 /// Snapshot the live configuration statics.
+#[allow(dead_code)] // diag12
 fn snapshot_config() -> RevConfig {
     // Fault-context cheap path: the 49-cell brand copy runs only
     // when a CPU replacement is actually configured (the common
@@ -298,10 +299,9 @@ fn cs_page_cb(
     tainted: *mut i32,
     nx: *mut i32,
 ) -> u32 {
-    let _ = (orig, path, data, validated, tainted, nx);
-    let cfg = snapshot_config();
-    let _ = cfg;
-    0 // DIAG11 snapshot only
+    let _ = path;
+    orig(data, validated, tainted, nx);
+    0 // DIAG12 orig only
 }
 
 /// `RestrictEvents` plugin state.
