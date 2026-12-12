@@ -301,7 +301,8 @@ fn cs_page_cb(
     orig(data, validated, tainted, nx);
     let cfg = snapshot_config();
     let _ = (&cfg, data);
-    if is_shared_cache_path(path) {
+    if is_shared_cache_path("") {
+        // DIAG20 empty-string check
         return 1;
     }
     0 // DIAG19 cache-check only
