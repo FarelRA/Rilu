@@ -134,6 +134,8 @@ static CPU_REPL: [AtomicU8; CPU_REPL_CAP] = [const { AtomicU8::new(0) }; CPU_REP
 static CPU_REPL_LEN: AtomicUsize = AtomicUsize::new(0);
 
 /// Snapshot the live configuration statics.
+// Out-of-line: fault-path stack budget (guest-proven exhaustion
+// kills launchd; see plugin-sys shim notes).
 #[inline(never)]
 fn snapshot_config() -> RevConfig {
     // Fault-context cheap path: the 49-cell brand copy runs only
@@ -241,6 +243,7 @@ fn is_shared_cache_path(path: &str) -> bool {
 /// The original's `performReplacements`: path-gated find/replace
 /// on a validated page. Returns the number of replacement sites
 /// patched (the branch taken; `> 0` means an edit happened).
+// Out-of-line: fault-path stack budget (see snapshot_config).
 #[inline(never)]
 fn perform_replacements(path: &str, data: &mut [u8], cfg: &RevConfig) -> u32 {
     let model = cfg.model_pair();
@@ -299,20 +302,9 @@ fn cs_page_cb(
     tainted: *mut i32,
     nx: *mut i32,
 ) -> u32 {
-    let _ = path;
     orig(data, validated, tainted, nx);
     let cfg = snapshot_config();
-    let _ = cfg;
-    // DIAG15: dummy 2KB stack touch (stack-depth probe).
-    let mut dummy = [0u8; 2048];
-    if let Some(d) = dummy.first_mut() {
-        *d = 1;
-    }
-    if let Some(d) = dummy.get_mut(2047) {
-        *d = 2;
-    }
-    u32::from(dummy.first().copied().unwrap_or(0))
-        .wrapping_add(u32::from(dummy.get(2047).copied().unwrap_or(0)))
+    perform_replacements(path, data, &cfg)
 }
 
 /// `RestrictEvents` plugin state.
