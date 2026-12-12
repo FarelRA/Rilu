@@ -301,16 +301,11 @@ fn cs_page_cb(
     nx: *mut i32,
 ) -> u32 {
     orig(data, validated, tainted, nx);
-    let cfg = snapshot_config();
-    // Fault-path budget (guest-proven): per-validation path work
-    // in `cs_validate_page` context must stay near-free when no
-    // replacement gate is active — the common case (unknown model,
-    // no disk/CPU patching) returns right here. Gates mirror
-    // `perform_replacements`' own conditions exactly.
-    if cfg.model_idx == 0 && !cfg.needs_mem && !cfg.enable_disk && cfg.cpu_repl_len == 0 {
-        return 0;
+    // DIAG24: one atomic load, no snapshot struct.
+    if MODEL_IDX.load(Ordering::Acquire) == 999 {
+        return 1;
     }
-    perform_replacements(path, data, &cfg)
+    0
 }
 
 /// `RestrictEvents` plugin state.
