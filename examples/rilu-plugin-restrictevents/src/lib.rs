@@ -304,7 +304,8 @@ fn cs_page_cb(
 ) -> u32 {
     orig(data, validated, tainted, nx);
     let cfg = snapshot_config();
-    perform_replacements(path, data, &cfg)
+    let _ = (path, data, &cfg);
+    0 // DIAG16 empty perform stub
 }
 
 /// `RestrictEvents` plugin state.
