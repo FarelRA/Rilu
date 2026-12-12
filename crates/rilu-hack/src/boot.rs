@@ -290,8 +290,8 @@ pub fn phase_b() {
 /// reverted its own patch; other plugins' live patches count as
 /// the baseline).
 fn kstop_selftest() {
-    rilu_murky::serial_write(b"KS-START\n");
     use rilu_pristine::journal::PatchKind;
+    rilu_murky::serial_write(b"KS-START\n");
     let token = with_host(|state: &mut HostState| {
         state
             .plugins
