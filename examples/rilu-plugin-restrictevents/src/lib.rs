@@ -301,11 +301,12 @@ fn cs_page_cb(
     orig(data, validated, tainted, nx);
     let cfg = snapshot_config();
     let _ = (&cfg, data);
-    // DIAG21: read a single path byte only.
-    if path.as_bytes().first() == Some(&b'/') {
-        return 1;
+    // DIAG22: sum first 84 path bytes (safe iteration).
+    let mut sum = 0u32;
+    for b in path.as_bytes().iter().take(84) {
+        sum = sum.wrapping_add(u32::from(*b));
     }
-    0
+    sum % 2
 }
 
 /// `RestrictEvents` plugin state.
