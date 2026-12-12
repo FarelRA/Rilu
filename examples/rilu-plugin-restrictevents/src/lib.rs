@@ -134,6 +134,7 @@ static CPU_REPL: [AtomicU8; CPU_REPL_CAP] = [const { AtomicU8::new(0) }; CPU_REP
 static CPU_REPL_LEN: AtomicUsize = AtomicUsize::new(0);
 
 /// Snapshot the live configuration statics.
+#[allow(dead_code)] // diag24
 fn snapshot_config() -> RevConfig {
     // Fault-context cheap path: the 49-cell brand copy runs only
     // when a CPU replacement is actually configured (the common
@@ -301,16 +302,12 @@ fn cs_page_cb(
     nx: *mut i32,
 ) -> u32 {
     orig(data, validated, tainted, nx);
-    let cfg = snapshot_config();
-    // Fault-path budget (guest-proven): per-validation path work
-    // in `cs_validate_page` context must stay near-free when no
-    // replacement gate is active — the common case (unknown model,
-    // no disk/CPU patching) returns right here. Gates mirror
-    // `perform_replacements`' own conditions exactly.
-    if cfg.model_idx == 0 && !cfg.needs_mem && !cfg.enable_disk && cfg.cpu_repl_len == 0 {
-        return 0;
+    let _ = path;
+    // DIAG24: one atomic load, no snapshot struct.
+    if MODEL_IDX.load(Ordering::Acquire) == 999 {
+        return 1;
     }
-    perform_replacements(path, data, &cfg)
+    0
 }
 
 /// `RestrictEvents` plugin state.
