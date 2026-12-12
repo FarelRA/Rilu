@@ -1,0 +1,139 @@
+//! `WhateverGreen` — a Rilu plugin (author crate).
+//!
+//! M5 graphics migration (first subset): a port of
+//! acidanthera/WhateverGreen's `agdpmod` graphics-policy lookup
+//! patches to the Rilu SDK. The original applies Lilu
+//! `applyLookupPatch` edits inside
+//! `com.apple.driver.AppleGraphicsDevicePolicy` when the
+//! `agdpmod=` boot arg requests them:
+//!
+//! - `pikera`: `"board-id\0"` → `"board-ix\0"` (9 bytes, first
+//!   occurrence), defeating `AGDPolicy`'s board-id check.
+//! - `vit9696`: `BA 05 00 00 00` → `BA 00 00 00 00` (`mov edx,5`
+//!   → `mov edx,0`, first occurrence).
+//!
+//! The Rilu equivalent is the ABI 1.4 lookup primitive
+//! (`Context::lookup_patch_kext`): host-side first-occurrence
+//! scan of the delivered kext image + journaled same-length
+//! replacement, rolled back by `revert_all` on stop.
+//!
+//! Documented deltas from the Lilu original (kernel half only):
+//! - Only the `agdpmod` lookup patches are ported. The remaining
+//!   `WhateverGreen` surface needs mechanisms Rilu v1 lacks:
+//!   framebuffer/IGPU/NVidia/AMD device-property injection
+//!   (no device-write API), call-original hooks on kext-provided
+//!   `IOService` methods (hook registry is kernel-symtab-scoped),
+//!   EDID/i2c/AUX transactions, GuC/CDF/backlight subsystems,
+//!   and `-weg` device-rename property edits.
+//! - `agdpmod` is read from boot args only; the device-property
+//!   fallback (`processKernel` reading external-GPU `agdpmod`
+//!   properties) needs the missing device-write/readback surface
+//!   for arbitrary properties.
+//! - `detect`/`ignore`/`cfgmap` modes are not ported (`cfgmap`
+//!   panics in the original on modern macOS anyway).
+//!
+//! This crate is pristine safe Rust: `#![forbid(unsafe_code)]`,
+//! depends only on `rilu-plugin`. Entry code lives in the
+//! generated `rilu-plugin-whatevergreen-kext` glue crate; never
+//! add it here.
+
+#![no_std]
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+use rilu_plugin::prelude::*;
+
+/// `AppleGraphicsDevicePolicy` bundle identifier (lookup target).
+const AGD_POLICY_ID: &str = "com.apple.driver.AppleGraphicsDevicePolicy";
+/// `AppleGraphicsControl` bundle identifier (load-order witness).
+const AGC_ID: &str = "com.apple.driver.AppleGraphicsControl";
+
+/// `pikera` find bytes (`"board-id"` with NUL, `sizeof` form).
+const PIKERA_FIND: &[u8] = b"board-id\0";
+/// `pikera` replacement bytes (equal length).
+const PIKERA_REPL: &[u8] = b"board-ix\0";
+/// `vit9696` find bytes (`mov edx, 5`).
+const VIT_FIND: &[u8] = &[0xBA, 0x05, 0x00, 0x00, 0x00];
+/// `vit9696` replacement bytes (`mov edx, 0`).
+const VIT_REPL: &[u8] = &[0xBA, 0x00, 0x00, 0x00, 0x00];
+
+/// `true` when `haystack` contains `needle` (byte substring).
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+/// `WhateverGreen` plugin state.
+#[derive(Debug, Default)]
+pub struct WhateverGreen {
+    pikera: bool,
+    vit9696: bool,
+    pikera_done: bool,
+    vit_done: bool,
+}
+
+#[rilu_plugin(
+    id = "dev.rilu.plugin.whatevergreen",
+    name = "WhateverGreen",
+    capabilities = "kext_patch, boot_args",
+    deps = [
+        ("com.apple.driver.AppleGraphicsDevicePolicy", "", ""),
+        ("com.apple.driver.AppleGraphicsControl", "", ""),
+    ],
+    min_host = "1.0.0",
+    max_host = "0",
+    min_macos = "12.0.0",
+    max_macos = "0",
+    run_modes = "normal,recovery",
+)]
+impl Plugin for WhateverGreen {
+    fn init(ctx: &Context<'_>) -> Result<Self> {
+        // agdpmod parsing (boot args only; see module deltas).
+        let mut buf = [0u8; 128];
+        let value: &[u8] = match ctx.boot_arg("agdpmod", &mut buf) {
+            Ok(n) => buf.get(..n.min(buf.len())).unwrap_or(&[]),
+            Err(_) => &[],
+        };
+        Ok(Self {
+            pikera: contains(value, b"pikera"),
+            vit9696: contains(value, b"vit9696"),
+            pikera_done: false,
+            vit_done: false,
+        })
+    }
+
+    fn on_kext_loaded(&mut self, ctx: &mut Context<'_>, kext: &KextInfo<'_>) -> Result<()> {
+        if kext.identifier() == AGC_ID {
+            ctx.log_info("WEG-AGC-SEEN");
+            return Ok(());
+        }
+        if kext.identifier() != AGD_POLICY_ID {
+            return Ok(());
+        }
+        // Mirrors processGraphicsPolicyMods: vit9696 first, then
+        // pikera (independent flags; both may apply).
+        if self.vit9696 && !self.vit_done {
+            self.vit_done = true;
+            match ctx.lookup_patch_kext(kext.id(), VIT_FIND, VIT_REPL) {
+                Ok(()) => ctx.log_info("WEG-AGDP-VIT-PATCHED"),
+                Err(Status::NOT_FOUND) => ctx.log_info("WEG-AGDP-VIT-NOTFOUND"),
+                Err(_) => ctx.log_info("WEG-AGDP-VIT-FAIL"),
+            }
+        }
+        if self.pikera && !self.pikera_done {
+            self.pikera_done = true;
+            match ctx.lookup_patch_kext(kext.id(), PIKERA_FIND, PIKERA_REPL) {
+                Ok(()) => ctx.log_info("WEG-AGDP-PATCHED"),
+                Err(Status::NOT_FOUND) => ctx.log_info("WEG-AGDP-NOTFOUND"),
+                Err(_) => ctx.log_info("WEG-AGDP-FAIL"),
+            }
+        }
+        if !self.pikera && !self.vit9696 {
+            ctx.log_info("WEG-AGDP-SKIP");
+        }
+        Ok(())
+    }
+
+    fn on_stop(&mut self, ctx: &mut Context<'_>) -> Result<()> {
+        ctx.revert_all()
+    }
+}

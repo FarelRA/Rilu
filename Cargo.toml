@@ -16,6 +16,7 @@ members = [
     "examples/rilu-plugin-example",
     "examples/rilu-plugin-cryptexfixup",
     "examples/rilu-plugin-restrictevents",
+    "examples/rilu-plugin-whatevergreen",
     "hosts/xtask",
     "hosts/rilu-host",
     "hosts/rilu-build",

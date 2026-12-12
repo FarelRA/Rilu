@@ -134,6 +134,14 @@ grep -qx "RILU-KSTOP-REVERTED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # example-plugin SDK probe at Phase B.
 grep -qx "RILU-OSBOOL-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "PLUGIN-OSBOOL-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# WhateverGreen agdpmod lookup patch (M5): pikera-gated like the
+# NVRAM-write policy — patched only with agdpmod=pikera, the
+# AGDPolicy delivery itself is always required when loaded.
+if [[ "${RILU_BOOTARGS_EXTRA:-}" == *"agdpmod=pikera"* ]]; then
+    grep -qx "WEG-AGDP-PATCHED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+else
+    grep -qx "WEG-AGDP-SKIP" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+fi
 # Live post-registration delivery: AppleGraphicsControl loads late
 # (after both registrations); its identifier line must appear after
 # the first PLUGIN-REGISTERED line (polling listener, not snapshot).
