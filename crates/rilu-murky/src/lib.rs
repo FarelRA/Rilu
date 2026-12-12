@@ -1474,6 +1474,7 @@ fn murky_device_property_inner(
         if entry.is_null() {
             entry = murky_plane_lookup(&cpath, second);
         }
+        serial_write(b"DB-ENTRY\n");
         if entry.is_null() {
             return Err(Status::NOT_FOUND);
         }
@@ -1489,6 +1490,7 @@ fn murky_device_property_inner(
         // SAFETY: entry is a live retained registry entry; ckey is
         // NUL-terminated stack storage for the call.
         let prop = unsafe { get_prop(entry, ckey.as_ptr().cast::<i8>()) };
+        serial_write(b"DB-PROP\n");
         if prop.is_null() {
             murky_release(entry);
             return Err(Status::NOT_FOUND);
@@ -1594,6 +1596,7 @@ fn murky_device_property_inner(
             murky_release(nprobe);
             is_number = nvptr == prop_vptr;
         }
+        serial_write(b"DB-NUMPROBE\n");
         if !is_number {
             // SAFETY: scalar argument only; returns retained OSBoolean or null.
             let bprobe = unsafe { osboolean_with_boolean(true) };
@@ -1608,6 +1611,7 @@ fn murky_device_property_inner(
                 is_number = bvptr == prop_vptr;
             }
         }
+        serial_write(b"DB-VAL64\n");
         if is_number {
             let get64: unsafe extern "C" fn(*mut c_void) -> u64 =
                 // SAFETY: slot 0x150 measured OSNumber::unsigned64BitValue.
