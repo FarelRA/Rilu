@@ -505,10 +505,10 @@ extern "C" fn shim_cs_validate_page(
     // memoized per (vp, pager). Any failure maps to the empty
     // path: the author callback then performs no path-gated
     // replacements (fail-closed, like a vn_getpath error in Lilu).
-    // Buffer is 128 bytes (not MAXPATHLEN): fault-path stack is
+    // Buffer is 256 bytes (not MAXPATHLEN): fault-path stack is
     // precious (see memo notes), every gated target path is
     // <= ~110 bytes, and longer paths cannot match any gate.
-    let mut path_buf = [0u8; 128];
+    let mut path_buf = [0u8; 256];
     let path_len = resolve_path_memoized(vp, pager, &mut path_buf);
     let path = core::str::from_utf8(path_buf.get(..path_len).unwrap_or(&[])).unwrap_or("");
     // SAFETY: `data` is the kernel-validated page pointer with
