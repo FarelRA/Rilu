@@ -239,10 +239,9 @@ impl Plugin for Example {
 impl Example {
     fn device_discovery(ctx: &mut Context<'_>) {
         // Kind proofs (M3): OSString via /options boot-args (string-typed
-        // in the guest), OSNumber via /efi firmware-revision. OSBoolean
-        // shares the OSNumber path but has no live target at Phase B in
-        // this VM (Lilu polls IOPCIConfigured later; discovery found no
-        // boolean property present at callback time).
+        // in the guest), OSNumber via /efi firmware-revision, OSBoolean
+        // via IOPCIConfigured/IOConsoleLocked below (late PCI/platform
+        // state; the host poll loop retries after Phase B).
         let mut devbuf = [0u8; 64];
         match ctx.device_property("IODeviceTree:/options", "boot-args", &mut devbuf) {
             Ok(_) => ctx.log_info("PLUGIN-DEVSTR-OK"),
@@ -253,6 +252,29 @@ impl Example {
             Ok(_) => ctx.log_info("PLUGIN-DEVNUM-OK"),
             Err(Status::INVALID_ARGUMENT) => ctx.log_info("PLUGIN-DEVNUM-BIG"),
             Err(_) => ctx.log_info("PLUGIN-DEVNUM-MISS"),
+        }
+        // OSBoolean kind probe (M3/E6 follow-up): IOPCIConfigured on
+        // the PCI root bridge (the property Lilu polls), plus
+        // IOConsoleLocked on the platform expert. Either resolving
+        // proves the OSBoolean device kind through the SDK; the
+        // host poll loop (RILU-OSBOOL-OK) covers later availability.
+        let mut bool_found = false;
+        for (path, key) in [
+            ("IOService:/AppleACPIPlatformExpert/PCI0", "IOPCIConfigured"),
+            ("/AppleACPIPlatformExpert/PCI0", "IOPCIConfigured"),
+            ("IOService:/AppleACPIPlatformExpert", "IOConsoleLocked"),
+        ] {
+            match ctx.device_property(path, key, &mut devbuf) {
+                Ok(_) | Err(Status::INVALID_ARGUMENT) => {
+                    bool_found = true;
+                }
+                Err(_) => {}
+            }
+        }
+        if bool_found {
+            ctx.log_info("PLUGIN-OSBOOL-OK");
+        } else {
+            ctx.log_info("PLUGIN-OSBOOL-MISS");
         }
     }
 

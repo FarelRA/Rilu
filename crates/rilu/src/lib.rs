@@ -900,9 +900,9 @@ unsafe extern "C" fn kmod_start(_ki: *mut KmodInfo, _data: *mut c_void) -> i32 {
 unsafe extern "C" fn kmod_stop(_ki: *mut KmodInfo, _data: *mut c_void) -> i32 {
     // Refuse unload with live patches (ADR-0012): plugins revert via
     // unregister -> on_stop -> revert_all; a retry does not re-call
-    // on_stop (registry lands at M2). Until then, any live journal
-    // record blocks unload.
-    if rilu_hack::patch::live_patch_count() > 0 {
+    // on_stop. The predicate is shared with the Phase-B guest
+    // self-test (`boot::kstop_selftest`, RILU-KSTOP-REFUSED).
+    if rilu_hack::patch::unload_refused() {
         // SAFETY: IOLog with a string literal is always valid.
         unsafe {
             IOLog(c"rilu: unload refused (live patches)\n".as_ptr());
