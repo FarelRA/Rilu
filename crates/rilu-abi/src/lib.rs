@@ -18,7 +18,7 @@
 /// imports `RILU_HOST_API_V2`, which a v1 host does not export).
 pub const RILU_ABI_MAJOR: u16 = 1;
 /// ABI minor version. Append-only within 1.x.
-pub const RILU_ABI_MINOR: u16 = 3;
+pub const RILU_ABI_MINOR: u16 = 4;
 
 /// The ABI version this crate describes.
 pub const RILU_ABI_VERSION: AbiVersion = AbiVersion {
@@ -706,7 +706,7 @@ impl PatchRequestV1 {
     }
 }
 
-/// Patch sub-table (size 32, @since 1.0).
+/// Patch sub-table (size 40, @since 1.0; lookup @since 1.4).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct PatchApiV1 {
@@ -720,6 +720,12 @@ pub struct PatchApiV1 {
     pub revert: Option<unsafe extern "C" fn(u32, u32) -> Status>,
     /// Revert all of the plugin's patches in reverse order.
     pub revert_all: Option<unsafe extern "C" fn(u32) -> Status>,
+    /// Find the first occurrence of `find` in a delivered kext's
+    /// loaded image and replace it with `repl` (equal lengths,
+    /// journaled like any byte patch; Lilu `applyLookupPatch`
+    /// equivalent, @since 1.4 for the `WhateverGreen` migration).
+    /// `kext` is the stable id from a delivered `KextInfo`.
+    pub lookup: Option<unsafe extern "C" fn(u32, u64, SliceRef<u8>, SliceRef<u8>) -> Status>,
 }
 
 /// Kext sub-table (size 32, @since 1.0). Only declared dependencies visible.
@@ -921,7 +927,7 @@ pub struct HostApiV1 {
 const _: () = {
     use core::mem::{align_of, offset_of, size_of};
 
-    assert!(RILU_ABI_MAJOR == 1 && RILU_ABI_MINOR == 3);
+    assert!(RILU_ABI_MAJOR == 1 && RILU_ABI_MINOR == 4);
     assert!(size_of::<KmodInfo>() == 196);
     assert!(align_of::<KmodInfo>() == 4);
     assert!(offset_of!(KmodInfo, start) == 180);
@@ -976,7 +982,7 @@ const _: () = {
     assert!(offset_of!(SymbolApiV1, resolve_in_kext) == 16);
     assert!(offset_of!(SymbolApiV1, read) == 24);
     assert!(offset_of!(SymbolApiV1, symbol_size) == 32);
-    assert!(size_of::<PatchApiV1>() == 32);
+    assert!(size_of::<PatchApiV1>() == 40);
     assert!(size_of::<KextApiV1>() == 32);
     assert!(size_of::<UserApiV1>() == 24);
     assert!(size_of::<DeviceApiV1>() == 16);
@@ -1040,10 +1046,10 @@ mod tests {
 
     #[test]
     fn abi_compatibility_matrix() {
-        let host = AbiVersion { major: 1, minor: 3 };
+        let host = AbiVersion { major: 1, minor: 4 };
         assert!(AbiVersion { major: 1, minor: 0 }.is_compatible_with(host));
-        assert!(AbiVersion { major: 1, minor: 3 }.is_compatible_with(host));
-        assert!(!AbiVersion { major: 1, minor: 4 }.is_compatible_with(host));
+        assert!(AbiVersion { major: 1, minor: 4 }.is_compatible_with(host));
+        assert!(!AbiVersion { major: 1, minor: 5 }.is_compatible_with(host));
         assert!(!AbiVersion { major: 2, minor: 0 }.is_compatible_with(host));
         assert!(!AbiVersion { major: 0, minor: 9 }.is_compatible_with(host));
     }

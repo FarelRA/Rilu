@@ -538,6 +538,20 @@ impl<A: Allocator + Clone> Journal<A> {
     }
 }
 
+/// First occurrence offset of `needle` in `haystack` (lookup-patch
+/// pattern search, Lilu `applyLookupPatch` equivalent). `None` for
+/// an empty needle or no match. Pure scan; overlapping matches
+/// report the first.
+#[must_use]
+pub fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
 #[cfg(test)]
 mod tests {
     // Test-only mock memory may index under checked test assertions.
@@ -611,6 +625,22 @@ mod tests {
 
     fn journal() -> Journal<Global> {
         Journal::new(Global)
+    }
+
+    #[test]
+    fn find_subslice_cases() {
+        assert_eq!(find_subslice(b"xxboard-id\0yy", b"board-id\0"), Some(2));
+        assert_eq!(find_subslice(b"aaaa", b"aa"), Some(0));
+        assert_eq!(find_subslice(b"abc", b""), None);
+        assert_eq!(find_subslice(b"abc", b"abcd"), None);
+        assert_eq!(find_subslice(b"abc", b"d"), None);
+        assert_eq!(find_subslice(b"", b"x"), None);
+        assert_eq!(
+            find_subslice(&[0xBA, 0x05, 0x00, 0x00, 0x00], &[0xBA, 0x05]),
+            Some(0)
+        );
+        // Match at the very end of the haystack.
+        assert_eq!(find_subslice(b"xyzboard-ix\0", b"board-ix\0"), Some(3));
     }
 
     #[test]

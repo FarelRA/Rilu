@@ -797,6 +797,36 @@ impl HostBackend for SysBackend {
         }
     }
 
+    fn lookup_patch(
+        &self,
+        token: u32,
+        kext: KextId,
+        find: &[u8],
+        repl: &[u8],
+    ) -> Result<(), Status> {
+        let host = self.host_or_unsupported()?;
+        let table = host.patches;
+        if table.is_null() {
+            return Err(Status::UNSUPPORTED);
+        }
+        // SAFETY: bootstrap-validated host table.
+        let table_ref = unsafe { &*table };
+        let Some(lookup) = table_ref.lookup else {
+            return Err(Status::UNSUPPORTED);
+        };
+        let find_ref = rilu_abi::SliceRef {
+            ptr: find.as_ptr(),
+            len: u64::try_from(find.len()).unwrap_or(u64::MAX),
+        };
+        let repl_ref = rilu_abi::SliceRef {
+            ptr: repl.as_ptr(),
+            len: u64::try_from(repl.len()).unwrap_or(u64::MAX),
+        };
+        // SAFETY: lookup signature per ABI 1.4; slices live for the call.
+        let st = unsafe { lookup(token, kext.0, find_ref, repl_ref) };
+        if st.is_error() { Err(st) } else { Ok(()) }
+    }
+
     fn revert_all(&self, token: u32) -> Result<(), Status> {
         let host = self.host_or_unsupported()?;
         let table = host.patches;

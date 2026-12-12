@@ -284,6 +284,14 @@ pub trait HostBackend {
     /// # Errors
     /// `MISMATCH` (expected bytes differ), `UNSUPPORTED`, `NO_MEMORY`, …
     fn patch(&self, token: u32, patch: &Patch<'_>) -> Result<PatchId>;
+    /// Lookup patch in a delivered kext's loaded image: replace
+    /// the first occurrence of `find` with equal-length `repl`
+    /// (Lilu `applyLookupPatch` equivalent, ABI 1.4).
+    /// # Errors
+    /// `UNSUPPORTED` without `KEXT_PATCH`, `NOT_FOUND` pattern
+    /// absent (or kext not delivered), `INVALID_ARGUMENT` empty
+    /// or unequal-length patterns.
+    fn lookup_patch(&self, token: u32, kext: KextId, find: &[u8], repl: &[u8]) -> Result<()>;
     /// Revert every live patch owned by `token`, reverse order.
     /// # Errors
     /// First revert error encountered.
@@ -494,6 +502,16 @@ impl<'a> Context<'a> {
     /// `MISMATCH` / `UNSUPPORTED` / `NO_MEMORY` / `NOT_FOUND` per ABI.
     pub fn patch(&self, patch: Patch<'_>) -> Result<PatchId> {
         self.backend.patch(self.token, &patch)
+    }
+
+    /// Lookup-replace the first occurrence of `find` in a
+    /// delivered kext's image (equal lengths; journaled, rolled
+    /// back by [`Context::revert_all`]).
+    /// # Errors
+    /// `UNSUPPORTED` without `KEXT_PATCH`, `NOT_FOUND` pattern
+    /// absent, `INVALID_ARGUMENT` empty/unequal patterns.
+    pub fn lookup_patch_kext(&self, kext: KextId, find: &[u8], repl: &[u8]) -> Result<()> {
+        self.backend.lookup_patch(self.token, kext, find, repl)
     }
 
     /// Revert all patches of this plugin (reverse order).

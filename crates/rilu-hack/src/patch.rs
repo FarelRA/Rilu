@@ -178,6 +178,70 @@ pub fn live_patch_count() -> usize {
     with_host(|state: &mut HostState| state.journal.live_count())
 }
 
+/// Maximum kext image size the lookup scan will read whole
+/// (8 MiB; graphics/policy kexts are far smaller).
+const MAX_LOOKUP_IMAGE: u64 = 8 * 1024 * 1024;
+
+/// Lookup patch (Lilu `applyLookupPatch` equivalent, ABI 1.4):
+/// find the first occurrence of `find` in the loaded image of a
+/// kext delivered to `owner` (declared dependency, UUID-verified
+/// at delivery) and journal a same-length byte replacement there.
+/// Requires `CAP_KEXT_PATCH`.
+///
+/// # Errors
+/// `UNSUPPORTED` without the capability or delivered-dep match;
+/// `INVALID_ARGUMENT` for empty or unequal-length patterns;
+/// `NOT_FOUND` when the kext is not loaded or the pattern is
+/// absent (e.g. already patched); journal statuses propagate.
+pub fn lookup_patch(owner: u32, kext_id: u64, find: &[u8], repl: &[u8]) -> Result<(), Status> {
+    if find.is_empty() || repl.len() != find.len() {
+        return Err(Status::INVALID_ARGUMENT);
+    }
+    if crate::registry::capability_has(owner, rilu_abi::CAP_KEXT_PATCH) == 0 {
+        return Err(Status::UNSUPPORTED);
+    }
+    let (base, size) = with_host(|state: &mut HostState| -> Result<(u64, u64), Status> {
+        let rec = state
+            .plugins
+            .iter()
+            .find(|r| r.token == owner)
+            .ok_or(Status::NOT_FOUND)?;
+        if !rec.delivered.iter().any(|d| d.kext_id == kext_id) {
+            return Err(Status::UNSUPPORTED);
+        }
+        let kext = state
+            .loaded_kexts
+            .iter()
+            .find(|k| k.kext_id == kext_id)
+            .ok_or(Status::NOT_FOUND)?;
+        Ok((kext.addr, kext.size_bytes))
+    })?;
+    if size == 0 || size > MAX_LOOKUP_IMAGE {
+        return Err(Status::UNSUPPORTED);
+    }
+    let size_usize = usize::try_from(size).map_err(|_| Status::INVALID_ARGUMENT)?;
+    let mut image: alloc::vec::Vec<u8, KernelAlloc> = alloc::vec::Vec::new_in(KernelAlloc);
+    image
+        .try_reserve_exact(size_usize)
+        .map_err(|_| Status::NO_MEMORY)?;
+    image.resize(size_usize, 0);
+    KernelMemory.read_bytes(base, &mut image)?;
+    let at = rilu_pristine::journal::find_subslice(&image, find).ok_or(Status::NOT_FOUND)?;
+    let addr = base
+        .checked_add(u64::try_from(at).map_err(|_| Status::INVALID_ARGUMENT)?)
+        .ok_or(Status::INVALID_ARGUMENT)?;
+    apply(
+        owner,
+        addr,
+        PatchKind::Bytes,
+        find,
+        repl,
+        b"lookup patch",
+        false,
+    )?;
+    Ok(())
+}
+
 /// Live patches for one plugin owner.
 #[must_use]
 pub fn live_patch_count_for(owner: u32) -> usize {
