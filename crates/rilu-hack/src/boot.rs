@@ -378,7 +378,7 @@ const OSBOOL_CANDIDATES: [(&str, &str); 5] = [
 /// One `OSBoolean` probe attempt (no-op once found or host-mock):
 /// late PCI/platform state lands after Phase B, so the kext poll
 /// loop re-probes until a candidate resolves (`Written` or `TooSmall`
-/// from the backend both prove property + OSBoolean kind).
+/// from the backend both prove property + `OSBoolean` kind).
 #[cfg(not(feature = "host-mock"))]
 fn osbool_probe_poll() {
     if OSBOOL_FOUND.load(Ordering::Acquire) {
