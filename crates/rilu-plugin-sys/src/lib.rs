@@ -340,14 +340,18 @@ static HOOKPAGE_EDITED: core::sync::atomic::AtomicBool = core::sync::atomic::Ato
 /// `x86_64` XNU is 4096; `RestrictEvents` uses the same constant).
 const CS_PAGE_SIZE: usize = 4096;
 
-/// Vnode-path memo (see `resolve_path_memoized`): boot-time
+/// Vnode-path memo (see `memo_acquire_resolve`): boot-time
 /// `cs_validate_page` calls arrive in long same-vnode runs (dyld
 /// cache faults), and a `vn_getpath` VFS walk per call stalls the
 /// pager fault path long enough to zero-substitute pages
 /// (guest-proven: launchd dies "no TEXT" with per-call resolution).
-/// The memo therefore caches the last (vp, pager) resolution; the
-/// critical sections are memcpy-only (resolution itself happens
-/// outside the lock) with try-lock fallback to fresh resolution.
+/// The memo therefore caches the last (vp, pager) resolution in
+/// `MEMO_BYTES` (no stack buffer: fault-path stack headroom is
+/// guest-proven tight — dummy-stack and frame-growth probes kill
+/// launchd). The memo lock is held across the author callback so
+/// the path `&str` can borrow the static bytes; contended callers
+/// fall back to the empty path (validation still runs via orig,
+/// only path-gated patching is skipped under contention).
 static MEMO_LOCK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// Memo key: vnode pointer (0 = empty).
 static MEMO_VP: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
@@ -358,8 +362,14 @@ static MEMO_KIND: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32:
 /// Memo path length (kind 2 only).
 static MEMO_LEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 /// Memo path bytes (kind 2 only; target paths are <= ~110 bytes).
-static MEMO_BUF: [core::sync::atomic::AtomicU8; 256] =
-    [const { core::sync::atomic::AtomicU8::new(0) }; 256];
+/// Accessed only under `MEMO_LOCK`.
+static MEMO_BYTES: MemoBytes = MemoBytes(core::cell::UnsafeCell::new([0; 256]));
+
+/// `Sync` wrapper for `MEMO_BYTES` (lock-guarded; see MEMO_LOCK).
+struct MemoBytes(core::cell::UnsafeCell<[u8; 256]>);
+
+// SAFETY: every access to the inner bytes happens under MEMO_LOCK.
+unsafe impl Sync for MemoBytes {}
 
 /// Try-acquire the memo lock (bounded spin; false = contended).
 fn memo_try_lock() -> bool {
@@ -397,54 +407,49 @@ fn memo_interesting(path: &[u8]) -> bool {
     path.starts_with(b"/System/") || path.starts_with(b"/usr/lib/dyld")
 }
 
-/// Resolve `vp`'s path into `buf`, memoized by (vp, pager).
-/// Returns the path length (0 = other/unknown/failure: the author
-/// callback then performs no path-gated work, fail-closed).
-fn resolve_path_memoized(vp: usize, pager: usize, buf: &mut [u8]) -> usize {
-    if memo_try_lock() {
-        let hit_vp = MEMO_VP.load(core::sync::atomic::Ordering::Relaxed);
-        let hit_pager = MEMO_PAGER.load(core::sync::atomic::Ordering::Relaxed);
-        let kind = MEMO_KIND.load(core::sync::atomic::Ordering::Relaxed);
-        if hit_vp == vp && hit_pager == pager && kind != 0 {
-            if kind == 1 {
-                memo_unlock();
-                return 0;
-            }
-            let len = MEMO_LEN
-                .load(core::sync::atomic::Ordering::Relaxed)
-                .min(buf.len());
-            for (i, slot) in MEMO_BUF.iter().take(len).enumerate() {
-                if let Some(dst) = buf.get_mut(i) {
-                    *dst = slot.load(core::sync::atomic::Ordering::Relaxed);
-                }
-            }
-            memo_unlock();
-            return len;
-        }
-        memo_unlock();
+/// Acquire the memo lock and resolve `vp`'s path (memoized by
+/// (vp, pager)). `Some(len)` = lock held, path in
+/// `MEMO_BYTES[..len]` (len 0 = "other"/unresolvable: author
+/// performs no path-gated work, fail-closed); caller must call
+/// `memo_release` after the callback. `None` = contended (caller
+/// uses the empty path; validation via orig is unaffected).
+fn memo_acquire_resolve(vp: usize, pager: usize) -> Option<usize> {
+    if !memo_try_lock() {
+        return None;
     }
+    let hit_vp = MEMO_VP.load(core::sync::atomic::Ordering::Relaxed);
+    let hit_pager = MEMO_PAGER.load(core::sync::atomic::Ordering::Relaxed);
+    let kind = MEMO_KIND.load(core::sync::atomic::Ordering::Relaxed);
+    if hit_vp == vp && hit_pager == pager && kind != 0 {
+        if kind == 1 {
+            return Some(0);
+        }
+        let len = MEMO_LEN
+            .load(core::sync::atomic::Ordering::Relaxed)
+            .min(256);
+        return Some(len);
+    }
+    // Miss: resolve into the static bytes (lock held = exclusive).
+    // SAFETY: MEMO_LOCK held by this thread; all other accesses to
+    // MEMO_BYTES happen under the same lock.
+    let buf: &mut [u8] = unsafe { &mut *MEMO_BYTES.0.get() };
     let len = resolve_vnode_path(vp, buf);
-    let path = buf.get(..len).unwrap_or(&[]);
-    if memo_try_lock() {
-        MEMO_VP.store(vp, core::sync::atomic::Ordering::Relaxed);
-        MEMO_PAGER.store(pager, core::sync::atomic::Ordering::Relaxed);
-        if len == 0 || !memo_interesting(path) {
-            MEMO_KIND.store(1, core::sync::atomic::Ordering::Relaxed);
-            MEMO_LEN.store(0, core::sync::atomic::Ordering::Relaxed);
-        } else if len <= MEMO_BUF.len() {
-            for (i, b) in path.iter().enumerate() {
-                if let Some(cell) = MEMO_BUF.get(i) {
-                    cell.store(*b, core::sync::atomic::Ordering::Relaxed);
-                }
-            }
-            MEMO_LEN.store(len, core::sync::atomic::Ordering::Relaxed);
-            MEMO_KIND.store(2, core::sync::atomic::Ordering::Relaxed);
-        } else {
-            MEMO_KIND.store(0, core::sync::atomic::Ordering::Relaxed);
-        }
-        memo_unlock();
+    MEMO_VP.store(vp, core::sync::atomic::Ordering::Relaxed);
+    MEMO_PAGER.store(pager, core::sync::atomic::Ordering::Relaxed);
+    if len == 0 || !memo_interesting(buf.get(..len).unwrap_or(&[])) {
+        MEMO_KIND.store(1, core::sync::atomic::Ordering::Relaxed);
+        MEMO_LEN.store(0, core::sync::atomic::Ordering::Relaxed);
+        Some(0)
+    } else {
+        MEMO_LEN.store(len, core::sync::atomic::Ordering::Relaxed);
+        MEMO_KIND.store(2, core::sync::atomic::Ordering::Relaxed);
+        Some(len)
     }
-    len
+}
+
+/// Release the memo lock (pairs with `memo_acquire_resolve`).
+fn memo_release() {
+    memo_unlock();
 }
 
 /// Detour shim for `cs_validate_page` (hook id 1, `BigSur`+): builds
@@ -502,15 +507,24 @@ extern "C" fn shim_cs_validate_page(
         rilu_murky::serial_write(b"HOOKPAGE-FIRED\n");
     }
     // Resolve the vnode path through the host helper (ABI 1.3),
-    // memoized per (vp, pager). Any failure maps to the empty
-    // path: the author callback then performs no path-gated
-    // replacements (fail-closed, like a vn_getpath error in Lilu).
-    // Buffer is 256 bytes (not MAXPATHLEN): fault-path stack is
-    // precious (see memo notes), every gated target path is
-    // <= ~110 bytes, and longer paths cannot match any gate.
-    let mut path_buf = [0u8; 256];
-    let path_len = resolve_path_memoized(vp, pager, &mut path_buf);
-    let path = core::str::from_utf8(path_buf.get(..path_len).unwrap_or(&[])).unwrap_or("");
+    // memoized per (vp, pager) in static bytes (no stack buffer:
+    // fault-path headroom is guest-proven tight). The memo lock
+    // stays held across the callback; contention falls back to
+    // the empty path (fail-closed, like a vn_getpath error).
+    let memo_len = memo_acquire_resolve(vp, pager);
+    let (path, memo_held) = match memo_len {
+        Some(len) => {
+            // SAFETY: memo lock held by this thread until
+            // `memo_release` after the callback; MEMO_BYTES is
+            // stable under the lock.
+            let bytes: &[u8] = unsafe { &*MEMO_BYTES.0.get() };
+            (
+                core::str::from_utf8(bytes.get(..len).unwrap_or(&[])).unwrap_or(""),
+                true,
+            )
+        }
+        None => ("", false),
+    };
     // SAFETY: `data` is the kernel-validated page pointer with
     // PAGE_SIZE bytes mapped for the duration of the target call
     // (cs_validate_page contract; RestrictEvents mutates the same
@@ -529,6 +543,9 @@ extern "C" fn shim_cs_validate_page(
             core::mem::transmute::<usize, rilu_plugin::CsValidatePageCallback>(cb_addr)
         };
     let edits = cb(user_arg, &orig_fn, path, page, validated, tainted, nx);
+    if memo_held {
+        memo_release();
+    }
     if edits > 0 && !HOOKPAGE_EDITED.swap(true, core::sync::atomic::Ordering::AcqRel) {
         rilu_murky::serial_write(b"HOOKPAGE-PATCHED\n");
     }
