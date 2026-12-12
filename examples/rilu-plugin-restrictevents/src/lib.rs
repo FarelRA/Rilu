@@ -299,9 +299,15 @@ fn cs_page_cb(
     tainted: *mut i32,
     nx: *mut i32,
 ) -> u32 {
+    let _ = path;
     orig(data, validated, tainted, nx);
     let cfg = snapshot_config();
-    perform_replacements(path, data, &cfg)
+    let _ = cfg;
+    // DIAG15: dummy 2KB stack touch (stack-depth probe).
+    let mut dummy = [0u8; 2048];
+    dummy[0] = 1;
+    dummy[2047] = 2;
+    u32::from(dummy[0]) + u32::from(dummy[2047])
 }
 
 /// `RestrictEvents` plugin state.
