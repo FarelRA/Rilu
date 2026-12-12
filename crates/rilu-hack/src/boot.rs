@@ -305,6 +305,7 @@ fn kstop_selftest() {
         rilu_murky::serial_write(b"RILU-KSTOP-SKIP\n");
         return;
     };
+    rilu_murky::serial_write(b"KS-TOKEN\n");
     let addr = with_host(|state: &mut HostState| -> Option<u64> {
         let table = state.symbols.as_ref()?;
         let img = state.image.as_ref()?;
@@ -328,6 +329,7 @@ fn kstop_selftest() {
     }
     let before = crate::patch::live_patch_count();
     let replacement = [expected.first().copied().unwrap_or(0).wrapping_add(1)];
+    rilu_murky::serial_write(b"KS-READ\n");
     match crate::patch::apply(
         token,
         addr,
@@ -338,6 +340,7 @@ fn kstop_selftest() {
         false,
     ) {
         Ok(id) => {
+            rilu_murky::serial_write(b"KS-APPLIED\n");
             if crate::patch::unload_refused()
                 && crate::patch::live_patch_count() == before.saturating_add(1)
             {
