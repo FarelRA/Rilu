@@ -24,19 +24,29 @@ trap 'rm -rf "$TMP"' EXIT
 [[ -f "$TMP/BOOT.img" ]] || die "BOOT.img not found in $ISO"
 cp "$TMP/BOOT.img" "$OUT"
 
-# Grow the FAT image by 64 MiB (five plugin bundles plus the host
-# kext overflow the stock LongQT ESP). Best-effort: if fatresize is
-# unavailable the image stays stock-sized and mcopy will say so.
-if command -v fatresize >/dev/null; then
-    truncate -s +64M "$OUT" || true
-    fatresize -s max "$OUT" >/dev/null 2>&1 || true
-fi
-
 # Control mode: pass the stock LongQT image through untouched.
 if [[ "${SKIP_RILU:-}" == "1" ]]; then
     echo "inject: SKIP_RILU=1 control mode — stock BOOT.img untouched"
     exit 0
 fi
+
+# Grow the ESP: the stock LongQT BOOT.img is a 4.4 MiB FAT16
+# superfloppy with ~214 KiB free; the host kext plus four plugin
+# bundles overflow it. Recreate a 64 MiB FAT16 image and copy the
+# tree over (best-effort: on any failure keep the stock image).
+grown="$(mktemp)"
+esp_dir="$(mktemp -d)"
+if truncate -s 64M "$grown" \
+    && mformat -i "$grown" :: \
+    && mcopy -s -i "$OUT" ::/* "$esp_dir/" \
+    && mcopy -s -i "$grown" "$esp_dir"/* ::; then
+    mv "$grown" "$OUT"
+    echo "inject: ESP grown to 64 MiB"
+else
+    echo "inject: ESP grow failed; continuing with stock image" >&2
+    rm -f "$grown"
+fi
+rm -rf "$esp_dir"
 
 mcopy -s -i "$OUT" "$KEXT" ::/EFI/OC/Kexts/Rilu.kext
 
