@@ -575,6 +575,9 @@ fn resolve_vnode_path(vp: usize, buf: &mut [u8]) -> usize {
     usize::try_from(n).unwrap_or(0).min(buf.len())
 }
 
+/// `cs_validate_range` invocation counter (spaced HOOK-FIRED writes).
+static RANGE_CALL_COUNT: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
 /// Detour shim for `cs_validate_range` (hook id 0): forwards to the
 /// registered author callback with a safe call-original closure.
 /// Invoked from the murky detour stub with `SysV` args shifted by the
@@ -609,9 +612,13 @@ extern "C" fn shim_cs_validate_range(
         // SAFETY: orig trampoline is a valid SysV function for this target.
         return unsafe { f(blobs, pager, offset, data, size, tainted) };
     }
-    if let Some(fired) = HOOK_SLOT_FIRED.get(slot)
-        && !fired.swap(true, core::sync::atomic::Ordering::AcqRel)
-    {
+    // First-fire marker at call 1 and again at call 500: serial
+    // writes from concurrent faulting threads occasionally garble
+    // a single line (guest-proven flake); two spaced writes make
+    // marker loss vanishingly unlikely.
+    let is_first = matches!(HOOK_SLOT_FIRED.get(slot), Some(f) if !f.swap(true, core::sync::atomic::Ordering::AcqRel));
+    let call_no = RANGE_CALL_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    if is_first || call_no == 500 {
         rilu_murky::serial_write(b"HOOK-FIRED\n");
     }
     let orig_fn = move |b: usize, p: usize, o: u64, d: usize, s: usize, t: *mut u32| -> u32 {
