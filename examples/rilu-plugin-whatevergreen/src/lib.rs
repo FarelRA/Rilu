@@ -62,13 +62,26 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
 }
 
-/// `WhateverGreen` plugin state.
+/// `WhateverGreen` plugin state (packed flags: bit0 pikera,
+/// bit1 vit9696, bit2 pikera applied, bit3 vit9696 applied).
 #[derive(Debug, Default)]
 pub struct WhateverGreen {
-    pikera: bool,
-    vit9696: bool,
-    pikera_done: bool,
-    vit_done: bool,
+    mode: u8,
+}
+
+impl WhateverGreen {
+    fn pikera(&self) -> bool {
+        self.mode & 1 != 0
+    }
+    fn vit9696(&self) -> bool {
+        self.mode & 2 != 0
+    }
+    fn pikera_done(&self) -> bool {
+        self.mode & 4 != 0
+    }
+    fn vit_done(&self) -> bool {
+        self.mode & 8 != 0
+    }
 }
 
 #[rilu_plugin(
@@ -93,12 +106,14 @@ impl Plugin for WhateverGreen {
             Ok(n) => buf.get(..n.min(buf.len())).unwrap_or(&[]),
             Err(_) => &[],
         };
-        Ok(Self {
-            pikera: contains(value, b"pikera"),
-            vit9696: contains(value, b"vit9696"),
-            pikera_done: false,
-            vit_done: false,
-        })
+        let mut mode = 0u8;
+        if contains(value, b"pikera") {
+            mode |= 1;
+        }
+        if contains(value, b"vit9696") {
+            mode |= 2;
+        }
+        Ok(Self { mode })
     }
 
     fn on_kext_loaded(&mut self, ctx: &mut Context<'_>, kext: &KextInfo<'_>) -> Result<()> {
@@ -111,23 +126,23 @@ impl Plugin for WhateverGreen {
         }
         // Mirrors processGraphicsPolicyMods: vit9696 first, then
         // pikera (independent flags; both may apply).
-        if self.vit9696 && !self.vit_done {
-            self.vit_done = true;
+        if self.vit9696() && !self.vit_done() {
+            self.mode |= 8;
             match ctx.lookup_patch_kext(kext.id(), VIT_FIND, VIT_REPL) {
                 Ok(()) => ctx.log_info("WEG-AGDP-VIT-PATCHED"),
                 Err(Status::NOT_FOUND) => ctx.log_info("WEG-AGDP-VIT-NOTFOUND"),
                 Err(_) => ctx.log_info("WEG-AGDP-VIT-FAIL"),
             }
         }
-        if self.pikera && !self.pikera_done {
-            self.pikera_done = true;
+        if self.pikera() && !self.pikera_done() {
+            self.mode |= 4;
             match ctx.lookup_patch_kext(kext.id(), PIKERA_FIND, PIKERA_REPL) {
                 Ok(()) => ctx.log_info("WEG-AGDP-PATCHED"),
                 Err(Status::NOT_FOUND) => ctx.log_info("WEG-AGDP-NOTFOUND"),
                 Err(_) => ctx.log_info("WEG-AGDP-FAIL"),
             }
         }
-        if !self.pikera && !self.vit9696 {
+        if !self.pikera() && !self.vit9696() {
             ctx.log_info("WEG-AGDP-SKIP");
         }
         Ok(())
