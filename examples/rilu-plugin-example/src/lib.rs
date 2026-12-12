@@ -259,20 +259,11 @@ impl Example {
         // proves the OSBoolean device kind through the SDK; the
         // host poll loop (RILU-OSBOOL-OK) covers later availability.
         let mut bool_found = false;
-        for (idx, (path, key)) in [
+        for (path, key) in [
             ("IOService:/AppleACPIPlatformExpert/PCI0", "IOPCIConfigured"),
             ("/AppleACPIPlatformExpert/PCI0", "IOPCIConfigured"),
             ("IOService:/AppleACPIPlatformExpert", "IOConsoleLocked"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            // DIAG: last TRY marker before a crash localizes the call.
-            match idx {
-                0 => ctx.log_info("PLUGIN-OSBOOL-TRY0"),
-                1 => ctx.log_info("PLUGIN-OSBOOL-TRY1"),
-                _ => ctx.log_info("PLUGIN-OSBOOL-TRY2"),
-            }
+        ] {
             match ctx.device_property(path, key, &mut devbuf) {
                 Ok(_) | Err(Status::INVALID_ARGUMENT) => {
                     bool_found = true;
