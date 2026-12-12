@@ -1474,7 +1474,6 @@ fn murky_device_property_inner(
         if entry.is_null() {
             entry = murky_plane_lookup(&cpath, second);
         }
-        serial_write(b"DB-ENTRY\n");
         if entry.is_null() {
             return Err(Status::NOT_FOUND);
         }
@@ -1490,7 +1489,6 @@ fn murky_device_property_inner(
         // SAFETY: entry is a live retained registry entry; ckey is
         // NUL-terminated stack storage for the call.
         let prop = unsafe { get_prop(entry, ckey.as_ptr().cast::<i8>()) };
-        serial_write(b"DB-PROP\n");
         if prop.is_null() {
             murky_release(entry);
             return Err(Status::NOT_FOUND);
@@ -1596,7 +1594,6 @@ fn murky_device_property_inner(
             murky_release(nprobe);
             is_number = nvptr == prop_vptr;
         }
-        serial_write(b"DB-NUMPROBE\n");
         // OSBoolean singleton identity/value: withBoolean returns
         // the kOSBooleanTrue/kOSBooleanFalse immortals. Their
         // probes are deliberately NOT released (releasing can drop
@@ -1629,7 +1626,6 @@ fn murky_device_property_inner(
                 }
             }
         }
-        serial_write(b"DB-VAL64\n");
         if let Some(val) = bool_value {
             murky_release(entry);
             if out.len() < 8 {
