@@ -300,13 +300,15 @@ fn cs_page_cb(
 ) -> u32 {
     orig(data, validated, tainted, nx);
     let cfg = snapshot_config();
-    let _ = (&cfg, data);
-    // DIAG22: sum first 84 path bytes (safe iteration).
-    let mut sum = 0u32;
-    for b in path.as_bytes().iter().take(84) {
-        sum = sum.wrapping_add(u32::from(*b));
+    // Fault-path budget (guest-proven): per-validation path work
+    // in `cs_validate_page` context must stay near-free when no
+    // replacement gate is active — the common case (unknown model,
+    // no disk/CPU patching) returns right here. Gates mirror
+    // `perform_replacements`' own conditions exactly.
+    if cfg.model_idx == 0 && !cfg.needs_mem && !cfg.enable_disk && cfg.cpu_repl_len == 0 {
+        return 0;
     }
-    sum % 2
+    perform_replacements(path, data, &cfg)
 }
 
 /// `RestrictEvents` plugin state.
