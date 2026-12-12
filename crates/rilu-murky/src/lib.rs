@@ -1600,7 +1600,11 @@ fn murky_device_property_inner(
             if !bprobe.is_null() {
                 // SAFETY: bprobe is a live OSObject; first qword is the vptr.
                 let bvptr = unsafe { core::ptr::read(bprobe.cast::<*const u8>()) };
-                murky_release(bprobe);
+                // Deliberately NOT released: withBoolean(true) returns
+                // the kOSBooleanTrue singleton; releasing it can drop
+                // the immortal's refcount toward destruction
+                // (guest-proven crash on first OSBoolean dispatch).
+                // The one retained reference simply leaks.
                 is_number = bvptr == prop_vptr;
             }
         }
